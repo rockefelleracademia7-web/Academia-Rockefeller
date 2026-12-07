@@ -562,3 +562,111 @@ select:disabled {
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
   z-index: 200;
 }
+
+
+/* AVISO SIN CONEXIÓN A INTERNET */
+.connection-banner {
+  position: sticky;
+  top: 0;
+  z-index: 9999;
+  width: 100%;
+  padding: 10px 16px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+}
+
+.connection-banner.offline {
+  background: #b91c1c;
+  color: #ffffff;
+  border-bottom: 2px solid #fca5a5;
+}
+
+.connection-banner.online {
+  background: #15803d;
+  color: #ffffff;
+  border-bottom: 2px solid #86efac;
+}
+
+/* VISOR PDF COMPATIBLE CON CELULAR Y PC (PDF.JS CANVAS) */
+.pdf-viewer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #f1f5f9;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-bottom: 10px;
+}
+
+.pdf-zoom-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pdf-zoom-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--navy);
+  min-width: 44px;
+  text-align: center;
+}
+
+.pdf-pages-container {
+  width: 100%;
+  height: 62vh;
+  max-height: 62vh;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: auto;
+  background: #334155;
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pdf-page-canvas {
+  background: #ffffff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  border-radius: 4px;
+  max-width: none;
+  display: block;
+}
+
+.pdf-loading-msg {
+  color: #f8fafc;
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin: auto;
+  text-align: center;
+  padding: 20px;
+}
+
+@media (max-width: 640px) {
+  .topbar {
+    padding: 8px 12px;
+  }
+  .topbar-banner {
+    height: 44px;
+    padding: 2px 6px;
+  }
+  .modal-box {
+    padding: 16px 14px;
+  }
+  .pdf-pages-container {
+    height: 58vh;
+    max-height: 58vh;
+    padding: 10px 6px;
+  }
+}

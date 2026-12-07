@@ -4,28 +4,36 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Academia Rockefeller | Registro de Asistencia</title>
-  <link rel="manifest" href="manifest.json" />
-  <link rel="icon" type="image/png" href="img/icon-192.png" />
-  <link rel="apple-touch-icon" href="img/icon-192.png" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./img/icon-192.png" />
+  <link rel="icon" type="image/png" sizes="512x512" href="./img/icon-512.png" />
+  <link rel="apple-touch-icon" sizes="192x192" href="./img/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="512x512" href="./img/icon-512.png" />
   <meta name="theme-color" content="#0b1f4d" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Asistencia AR" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/styles.css" />
 
-  <!-- Librerías CDN: Supabase, jsPDF + AutoTable y SheetJS (Excel) -->
+  <!-- Librerías CDN: Supabase, jsPDF + AutoTable, PDF.js (Visor Móvil/PC) y SheetJS (Excel) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
+  <!-- AVISO GLOBAL DE CONEXIÓN A INTERNET -->
+  <div id="connection-banner" class="connection-banner hidden" role="status" aria-live="polite"></div>
+
   <!-- PANTALLA DE INICIO DE SESIÓN -->
   <section id="login-view" class="login-wrapper">
     <div class="login-card">
-      <img src="img/logo.jpg" alt="Logo Academia Rockefeller" class="login-logo" onerror="this.src='img/icon-512.png'" />
+      <img src="img/icon-512.png" alt="Logo Academia Rockefeller" class="login-logo" />
       <h1>Academia Rockefeller</h1>
       <p class="login-subtitle">Sistema Institucional de Asistencia de Alumnos</p>
 
@@ -56,11 +64,7 @@
   <div id="app-view" class="app-shell hidden">
     <header class="topbar">
       <div class="topbar-banner-box">
-        <img src="img/banner.jpg" alt="Academia Rockefeller - Registro de Asistencia" class="topbar-banner"
-             onerror="if(!this.dataset.triedPng){this.dataset.triedPng='1';this.src='img/banner.png';}else{this.style.display='none';document.getElementById('banner-fallback').classList.remove('hidden');}" />
-        <div id="banner-fallback" class="banner-fallback hidden">
-          <strong>ACADEMIA ROCKEFELLER</strong> — REGISTRO DE ASISTENCIA
-        </div>
+        <img src="img/banner.jpg" alt="Academia Rockefeller - Registro de Asistencia" class="topbar-banner" />
       </div>
       <div class="topbar-user">
         <button type="button" id="btn-install-pwa-top" class="btn btn-gold btn-sm">Instalar App</button>
@@ -479,17 +483,31 @@
     </div>
   </div>
 
-  <!-- MODAL: VISOR INTEGRADO DE PDF (VER Y DESCARGAR) -->
+  <!-- MODAL: VISOR INTEGRADO DE PDF (COMPATIBLE CON CELULAR Y COMPUTADORA) -->
   <div id="modal-pdf-viewer" class="modal-backdrop hidden">
     <div class="modal-box modal-xl">
       <div class="modal-header">
-        <h3 id="pdf-viewer-title">Vista Previa de Reporte PDF</h3>
+        <div style="min-width: 0; flex: 1;">
+          <h3 id="pdf-viewer-title" style="word-break: break-word;">Vista Previa de Reporte PDF</h3>
+          <span id="pdf-page-info" class="muted">Preparando documento...</span>
+        </div>
         <button type="button" class="modal-close" data-close="modal-pdf-viewer">&times;</button>
       </div>
-      <div class="pdf-frame-container">
-        <iframe id="pdf-viewer-iframe" title="Vista previa PDF"></iframe>
+
+      <div class="pdf-viewer-toolbar">
+        <div class="pdf-zoom-controls">
+          <button type="button" id="btn-pdf-zoom-out" class="btn btn-sm btn-outline" title="Alejar">−</button>
+          <span id="pdf-zoom-label" class="pdf-zoom-label">100%</span>
+          <button type="button" id="btn-pdf-zoom-in" class="btn btn-sm btn-outline" title="Acercar">+</button>
+        </div>
+        <a id="btn-pdf-open-tab" href="#" target="_blank" rel="noopener" class="btn btn-sm btn-outline">
+          Abrir en pestaña
+        </a>
       </div>
-      <div class="modal-actions" style="margin-top: 12px;">
+
+      <div id="pdf-pages-container" class="pdf-pages-container"></div>
+
+      <div class="modal-actions" style="margin-top: 12px; flex-wrap: wrap;">
         <button type="button" class="btn btn-outline" data-close="modal-pdf-viewer">Cerrar</button>
         <a id="btn-pdf-download-direct" href="#" download="Reporte_Asistencia.pdf" class="btn btn-primary">
           Descargar Archivo PDF
@@ -532,11 +550,12 @@
         <button type="button" class="modal-close" data-close="modal-install-help">&times;</button>
       </div>
       <div class="form-stack" style="font-size: 0.9rem;">
-        <p><strong>En Android / Chrome / Edge (PC o Celular):</strong></p>
-        <p class="muted">1. Si pruebas localmente con Live Server, abre <strong>http://localhost:5500</strong> (en lugar de 127.0.0.1).<br>
-        2. Pulsa el menú de los <strong>tres puntos (⋮)</strong> arriba a la derecha del navegador y elige <strong>"Instalar aplicación"</strong> o <strong>"Agregar a pantalla de inicio"</strong>.</p>
+        <p><strong>En Android / Chrome / Edge (Celular o PC):</strong></p>
+        <p class="muted">1. Pulsa el menú de los <strong>tres puntos (⋮)</strong> arriba a la derecha del navegador.<br>
+        2. Selecciona <strong>"Instalar aplicación"</strong> o <strong>"Agregar a pantalla de inicio"</strong> y confirma.</p>
         <p><strong>En iPhone / iPad (Safari):</strong></p>
-        <p class="muted">Pulsa el botón <strong>Compartir (cuadrado con flecha hacia arriba)</strong> y selecciona <strong>"Agregar a inicio"</strong>.</p>
+        <p class="muted">1. Pulsa el botón <strong>Compartir</strong> (cuadrado con flecha hacia arriba en la barra inferior).<br>
+        2. Desliza hacia abajo y elige <strong>"Agregar a inicio"</strong>.</p>
       </div>
       <div class="modal-actions" style="margin-top: 14px;">
         <button type="button" class="btn btn-primary" data-close="modal-install-help">Entendido</button>

@@ -24,6 +24,8 @@ let adminResumenActual = [];
 let detalleSalonActual = null;
 let deferredInstallPrompt = null;
 let currentPdfBlobUrl = null;
+let currentPdfDoc = null;
+let currentPdfZoom = 1.0;
 
 const $ = (id) => document.getElementById(id);
 
@@ -43,18 +45,128 @@ function escapeHtml(str = '') {
     .replace(/"/g, '&quot;');
 }
 
-function abrirVisorPdf(blobUrl, nombreArchivo) {
+// ============================================================================
+// DETECCIÓN Y AVISO DE CONEXIÓN A INTERNET (ONLINE / OFFLINE)
+// ============================================================================
+function actualizarEstadoConexion(esOnline) {
+  const banner = $('connection-banner');
+  if (!banner) return;
+
+  clearTimeout(window._connBannerTimer);
+  if (!esOnline) {
+    banner.className = 'connection-banner offline';
+    banner.innerHTML = '<span>⚠️ Sin conexión a Internet — Revisa tu red. Para guardar o consultar datos debes conectarte.</span>';
+  } else {
+    banner.className = 'connection-banner online';
+    banner.innerHTML = '<span>✓ Conexión a Internet restablecida</span>';
+    window._connBannerTimer = setTimeout(() => {
+      banner.classList.add('hidden');
+    }, 3500);
+  }
+}
+
+function verificarConexionOnline() {
+  if (!navigator.onLine) {
+    actualizarEstadoConexion(false);
+    showToast('Sin conexión a Internet. Conéctate para realizar esta acción.');
+    return false;
+  }
+  return true;
+}
+
+window.addEventListener('offline', () => actualizarEstadoConexion(false));
+window.addEventListener('online', () => actualizarEstadoConexion(true));
+if (!navigator.onLine) {
+  actualizarEstadoConexion(false);
+}
+
+// ============================================================================
+// VISOR PDF UNIVERSAL (CELULAR Y COMPUTADORA CON PDF.JS)
+// ============================================================================
+async function renderizarPaginasPdf() {
+  const container = $('pdf-pages-container');
+  if (!currentPdfDoc || !container) return;
+
+  container.innerHTML = '';
+  const totalPaginas = currentPdfDoc.numPages;
+  $('pdf-page-info').textContent = `${totalPaginas} ${totalPaginas === 1 ? 'página' : 'páginas'} • Vista lista`;
+  $('pdf-zoom-label').textContent = `${Math.round(currentPdfZoom * 100)}%`;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const anchoDisponible = Math.max(container.clientWidth - 24, 260);
+
+  for (let num = 1; num <= totalPaginas; num++) {
+    const page = await currentPdfDoc.getPage(num);
+    const viewportBase = page.getViewport({ scale: 1 });
+    const escalaBase = Math.min(anchoDisponible / viewportBase.width, 1.5);
+    const escalaFinal = escalaBase * currentPdfZoom;
+    const viewport = page.getViewport({ scale: escalaFinal });
+
+    const canvas = document.createElement('canvas');
+    canvas.className = 'pdf-page-canvas';
+    canvas.width = Math.floor(viewport.width * dpr);
+    canvas.height = Math.floor(viewport.height * dpr);
+    canvas.style.width = `${Math.floor(viewport.width)}px`;
+    canvas.style.height = `${Math.floor(viewport.height)}px`;
+
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    container.appendChild(canvas);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+  }
+}
+
+async function abrirVisorPdf(blobUrl, nombreArchivo, arrayBuffer) {
   if (currentPdfBlobUrl) {
     URL.revokeObjectURL(currentPdfBlobUrl);
   }
   currentPdfBlobUrl = blobUrl;
+  currentPdfZoom = 1.0;
+
   $('pdf-viewer-title').textContent = nombreArchivo;
-  $('pdf-viewer-iframe').src = blobUrl;
+  $('pdf-page-info').textContent = 'Cargando vista previa...';
+
   const dlLink = $('btn-pdf-download-direct');
   dlLink.href = blobUrl;
   dlLink.download = nombreArchivo;
+
+  const openTabLink = $('btn-pdf-open-tab');
+  if (openTabLink) openTabLink.href = blobUrl;
+
+  const container = $('pdf-pages-container');
+  container.innerHTML = '<div class="pdf-loading-msg">Renderizando documento PDF...</div>';
   $('modal-pdf-viewer').classList.remove('hidden');
+
+  try {
+    if (window.pdfjsLib) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+        'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      const dataBuffer = arrayBuffer || (await (await fetch(blobUrl)).arrayBuffer());
+      const loadingTask = window.pdfjsLib.getDocument({ data: new Uint8Array(dataBuffer) });
+      currentPdfDoc = await loadingTask.promise;
+      await renderizarPaginasPdf();
+    } else {
+      container.innerHTML =
+        '<div class="pdf-loading-msg">Vista previa no disponible sin librería. Usa el botón <strong>Descargar Archivo PDF</strong> de abajo.</div>';
+    }
+  } catch (err) {
+    container.innerHTML =
+      '<div class="pdf-loading-msg">No se pudo previsualizar en pantalla. Pulsa <strong>Descargar Archivo PDF</strong> para abrirlo.</div>';
+  }
 }
+
+$('btn-pdf-zoom-in')?.addEventListener('click', async () => {
+  if (!currentPdfDoc || currentPdfZoom >= 2.2) return;
+  currentPdfZoom = Math.min(2.2, +(currentPdfZoom + 0.25).toFixed(2));
+  await renderizarPaginasPdf();
+});
+
+$('btn-pdf-zoom-out')?.addEventListener('click', async () => {
+  if (!currentPdfDoc || currentPdfZoom <= 0.75) return;
+  currentPdfZoom = Math.max(0.75, +(currentPdfZoom - 0.25).toFixed(2));
+  await renderizarPaginasPdf();
+});
 
 // ============================================================================
 // INSTALACIÓN PWA
@@ -94,6 +206,7 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 // ============================================================================
 $('login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!verificarConexionOnline()) return;
   const btn = $('btn-login');
   const errBox = $('login-error');
   errBox.classList.add('hidden');
@@ -404,6 +517,7 @@ $('btn-mark-all-present').addEventListener('click', () => {
 });
 
 $('btn-save-attendance').addEventListener('click', async () => {
+  if (!verificarConexionOnline()) return;
   const sinMarcar = tutorAlumnos.filter(al => !tutorAsistenciasMap[al.id]?.estado);
   if (sinMarcar.length > 0) {
     alert(`Falta marcar asistencia a ${sinMarcar.length} alumno(s) antes de guardar.`);

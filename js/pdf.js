@@ -65,9 +65,10 @@ async function dibujarEncabezadoOficial(doc, subtituloDocumento) {
 
 function mostrarODescargarPdf(doc, nombreArchivo, onPreview) {
   if (typeof onPreview === 'function') {
-    const blob = doc.output('blob');
+    const arrayBuffer = doc.output('arraybuffer');
+    const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
     const url = URL.createObjectURL(blob);
-    onPreview(url, nombreArchivo);
+    onPreview(url, nombreArchivo, arrayBuffer);
   } else {
     doc.save(nombreArchivo);
   }
