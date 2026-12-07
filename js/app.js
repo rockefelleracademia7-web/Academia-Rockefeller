@@ -1,0 +1,1363 @@
+import {
+  supabase,
+  supabaseAdminAuth,
+  SEDES_NOMBRES,
+  formatearTutoresSalon,
+  fechaHoyPeru,
+  formatearFechaLatam
+} from './config.js';
+import {
+  generarPdfSalon,
+  generarPdfSecretariaFaltas,
+  generarPdfAdminConsolidado,
+  generarPdfDetalladoSedes
+} from './pdf.js';
+
+let currentUser = null;
+let currentProfile = null;
+let tutorAlumnos = [];
+let tutorAsistenciasMap = {};
+let tutorGradoActual = null;
+let secRegistrosActuales = [];
+let bulkFilasValidas = [];
+let adminResumenActual = [];
+let detalleSalonActual = null;
+let deferredInstallPrompt = null;
+let currentPdfBlobUrl = null;
+
+const $ = (id) => document.getElementById(id);
+
+function showToast(msg) {
+  const toast = $('global-toast');
+  toast.textContent = msg;
+  toast.classList.remove('hidden');
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => toast.classList.add('hidden'), 3500);
+}
+
+function escapeHtml(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function abrirVisorPdf(blobUrl, nombreArchivo) {
+  if (currentPdfBlobUrl) {
+    URL.revokeObjectURL(currentPdfBlobUrl);
+  }
+  currentPdfBlobUrl = blobUrl;
+  $('pdf-viewer-title').textContent = nombreArchivo;
+  $('pdf-viewer-iframe').src = blobUrl;
+  const dlLink = $('btn-pdf-download-direct');
+  dlLink.href = blobUrl;
+  dlLink.download = nombreArchivo;
+  $('modal-pdf-viewer').classList.remove('hidden');
+}
+
+// ============================================================================
+// INSTALACIÓN PWA
+// ============================================================================
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  $('install-banner-login')?.classList.add('hidden');
+  $('btn-install-pwa-top')?.classList.add('hidden');
+  showToast('Aplicación instalada correctamente ✓');
+});
+
+async function manejarInstalacionPWA() {
+  if (deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    const { outcome } = await deferredInstallPrompt.userChoice;
+    if (outcome === 'accepted') deferredInstallPrompt = null;
+  } else {
+    $('modal-install-help').classList.remove('hidden');
+  }
+}
+
+$('btn-install-pwa-login')?.addEventListener('click', manejarInstalacionPWA);
+$('btn-install-pwa-top')?.addEventListener('click', manejarInstalacionPWA);
+
+if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true) {
+  $('install-banner-login')?.classList.add('hidden');
+  $('btn-install-pwa-top')?.classList.add('hidden');
+}
+
+// ============================================================================
+// 1. AUTENTICACIÓN Y NAVEGACIÓN POR ROLES (INCLUYE ROL COORDINADOR)
+// ============================================================================
+$('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('btn-login');
+  const errBox = $('login-error');
+  errBox.classList.add('hidden');
+  btn.disabled = true;
+  btn.textContent = 'Verificando...';
+
+  const email = $('login-email').value.trim();
+  const password = $('login-password').value;
+
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+
+  btn.disabled = false;
+  btn.textContent = 'Ingresar al Sistema';
+
+  if (error) {
+    errBox.textContent = 'Correo o contraseña incorrectos.';
+    errBox.classList.remove('hidden');
+    return;
+  }
+
+  await cargarPerfilYArrancar(data.user);
+});
+
+$('btn-logout').addEventListener('click', async () => {
+  await supabase.auth.signOut({ scope: 'local' });
+  sessionStorage.clear();
+  location.reload();
+});
+
+async function cargarPerfilYArrancar(user) {
+  currentUser = user;
+  const { data: perfil, error } = await supabase
+    .from('perfiles')
+    .select('*')
+    .eq('id', user.id)
+    .single();
+
+  if (error || !perfil || !perfil.activo) {
+    await supabase.auth.signOut({ scope: 'local' });
+    sessionStorage.clear();
+    $('login-error').textContent = 'Tu cuenta no tiene un perfil activo asignado.';
+    $('login-error').classList.remove('hidden');
+    return;
+  }
+
+  currentProfile = perfil;
+  $('login-view').classList.add('hidden');
+  $('app-view').classList.remove('hidden');
+
+  $('user-fullname').textContent = `${perfil.nombres} ${perfil.apellidos}`;
+  $('user-role-badge').textContent = perfil.rol === 'admin' ? 'DIRECTOR / ADMIN' : perfil.rol.toUpperCase();
+  $('user-sede-badge').textContent = perfil.sede_id ? SEDES_NOMBRES[perfil.sede_id] : 'TODAS LAS SEDES';
+
+  construirNavegacionPorRol();
+}
+
+function construirNavegacionPorRol() {
+  const nav = $('main-nav');
+  nav.innerHTML = '';
+
+  const tabsPorRol = {
+    tutor: [
+      { id: 'tab-tutor', label: 'Llamar Asistencia' }
+    ],
+    secretaria: [
+      { id: 'tab-secretaria-faltas', label: 'Control de Faltas y WhatsApp' },
+      { id: 'tab-secretaria-carga', label: 'Carga Masiva Excel' }
+    ],
+    coordinador: [
+      { id: 'tab-admin-resumen', label: 'Asistencia de mi Sede' },
+      { id: 'tab-admin-salones', label: 'Delegar Tutores (Mi Sede)' }
+    ],
+    admin: [
+      { id: 'tab-admin-resumen', label: 'Consolidado 3 Sedes' },
+      { id: 'tab-admin-salones', label: 'Salones y Tutores' },
+      { id: 'tab-admin-usuarios', label: 'Personal y Roles' }
+    ]
+  };
+
+  const tabs = tabsPorRol[currentProfile.rol] || [];
+  tabs.forEach((t, idx) => {
+    const btn = document.createElement('button');
+    btn.className = `nav-tab ${idx === 0 ? 'active' : ''}`;
+    btn.textContent = t.label;
+    btn.dataset.target = t.id;
+    btn.addEventListener('click', () => activarTab(t.id));
+    nav.appendChild(btn);
+  });
+
+  if (tabs.length > 0) activarTab(tabs[0].id);
+}
+
+function activarTab(tabId) {
+  document.querySelectorAll('.nav-tab').forEach(b => {
+    b.classList.toggle('active', b.dataset.target === tabId);
+  });
+  document.querySelectorAll('.tab-panel').forEach(p => {
+    p.classList.toggle('hidden', p.id !== tabId);
+  });
+
+  if (tabId === 'tab-tutor') initVistaTutor();
+  if (tabId === 'tab-secretaria-faltas') initVistaSecretariaFaltas();
+  if (tabId === 'tab-secretaria-carga') initVistaSecretariaCarga();
+  if (tabId === 'tab-admin-resumen') initVistaAdminResumen();
+  if (tabId === 'tab-admin-salones') initVistaAdminSalones();
+  if (tabId === 'tab-admin-usuarios') initVistaAdminUsuarios();
+}
+
+// ============================================================================
+// 2. VISTA TUTOR: LLAMADO DE LISTA, AGREGAR ALUMNO Y RETIRAR ALUMNO
+// ============================================================================
+async function initVistaTutor() {
+  const sedeSelect = $('tutor-sede');
+  sedeSelect.innerHTML = `<option value="${currentProfile.sede_id}">${SEDES_NOMBRES[currentProfile.sede_id]}</option>`;
+  $('tutor-fecha').value = fechaHoyPeru();
+  await cargarGradosTutor();
+}
+
+async function cargarGradosTutor() {
+  const sedeId = currentProfile.sede_id;
+  const turno = $('tutor-turno').value;
+
+  const { data: grados } = await supabase
+    .from('grados')
+    .select('*, tutor:perfiles!tutor_id(nombres, apellidos), tutor2:perfiles!tutor_id_2(nombres, apellidos)')
+    .eq('sede_id', sedeId)
+    .eq('turno', turno)
+    .eq('activo', true)
+    .order('nivel')
+    .order('nombre');
+
+  // Filtra salones donde el usuario sea Tutor 1 o Tutor 2
+  const asignados = (grados || []).filter(
+    g => g.tutor_id === currentProfile.id || g.tutor_id_2 === currentProfile.id
+  );
+  const listaFinal = asignados.length > 0 ? asignados : (grados || []);
+
+  const select = $('tutor-grado');
+  select.innerHTML = listaFinal.length
+    ? listaFinal.map(g => `<option value="${g.id}">${escapeHtml(g.nivel)} — ${escapeHtml(g.nombre)}</option>`).join('')
+    : '<option value="">Sin grados disponibles</option>';
+
+  window._gradosCacheTutor = listaFinal;
+  await cargarListaAlumnosTutor();
+}
+
+$('tutor-turno').addEventListener('change', cargarGradosTutor);
+$('tutor-grado').addEventListener('change', cargarListaAlumnosTutor);
+$('tutor-fecha').addEventListener('change', cargarListaAlumnosTutor);
+
+async function cargarListaAlumnosTutor() {
+  const gradoId = $('tutor-grado').value;
+  const fecha = $('tutor-fecha').value;
+
+  if (!gradoId) {
+    $('btn-open-add-student').disabled = true;
+    $('btn-tutor-pdf').disabled = true;
+    $('btn-save-attendance').disabled = true;
+    return;
+  }
+
+  tutorGradoActual = (window._gradosCacheTutor || []).find(g => g.id === gradoId);
+  $('btn-open-add-student').disabled = false;
+
+  const tutoresTexto = formatearTutoresSalon(tutorGradoActual);
+  $('tutor-encargado-nombre').textContent = tutoresTexto !== 'Sin asignar'
+    ? tutoresTexto
+    : `${currentProfile.nombres} ${currentProfile.apellidos}`;
+  $('tutor-salon-meta').classList.remove('hidden');
+
+  const [{ data: alumnos }, { data: asistencias }] = await Promise.all([
+    supabase
+      .from('alumnos')
+      .select('*')
+      .eq('grado_id', gradoId)
+      .eq('activo', true)
+      .order('apellidos', { ascending: true })
+      .order('nombres', { ascending: true }),
+    supabase
+      .from('asistencias')
+      .select('*, justificador:perfiles!justificado_por(nombres, apellidos)')
+      .eq('grado_id', gradoId)
+      .eq('fecha', fecha)
+  ]);
+
+  tutorAlumnos = alumnos || [];
+  tutorAsistenciasMap = {};
+  (asistencias || []).forEach(a => {
+    tutorAsistenciasMap[a.alumno_id] = a;
+  });
+
+  $('tutor-total-count').textContent = tutorAlumnos.length;
+  renderTablaTutor();
+}
+
+function renderTablaTutor() {
+  const tbody = $('tutor-students-tbody');
+
+  if (tutorAlumnos.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">Aún no hay alumnos activos en este grado. Usa el botón "+ Agregar alumno".</td></tr>';
+    $('tutor-quick-bar').classList.add('hidden');
+    $('btn-save-attendance').disabled = true;
+    $('btn-tutor-pdf').disabled = true;
+    return;
+  }
+
+  $('tutor-quick-bar').classList.remove('hidden');
+  $('btn-save-attendance').disabled = false;
+  $('btn-tutor-pdf').disabled = false;
+
+  tbody.innerHTML = tutorAlumnos.map((al, index) => {
+    const reg = tutorAsistenciasMap[al.id];
+    const estado = reg?.estado || '';
+    const esJustificada = estado === 'falta_justificada';
+    const secNombre = reg?.justificador
+      ? `${reg.justificador.nombres} ${reg.justificador.apellidos}`
+      : '';
+
+    return `
+      <tr>
+        <td style="text-align:center; font-weight:700;">${index + 1}</td>
+        <td><strong>${escapeHtml(al.apellidos)}</strong>, ${escapeHtml(al.nombres)}</td>
+        <td style="text-align:center;">
+          ${esJustificada
+            ? `<span class="badge badge-amber">Falta Justificada</span>
+               ${secNombre ? `<div class="muted" style="font-size:0.75rem; margin-top:2px;">Por: ${escapeHtml(secNombre)}</div>` : ''}`
+            : `<div class="att-toggle-group">
+                <button type="button" class="att-btn ${estado === 'presente' ? 'selected-present' : ''}" data-al="${al.id}" data-est="presente">Presente</button>
+                <button type="button" class="att-btn ${estado === 'falta' ? 'selected-falta' : ''}" data-al="${al.id}" data-est="falta">Falta</button>
+              </div>`
+          }
+        </td>
+        <td style="text-align:center;">
+          <button type="button" class="btn btn-sm btn-danger-outline" data-retirar-id="${al.id}" data-retirar-name="${escapeHtml(al.apellidos + ', ' + al.nombres)}">
+            Retirar
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  tbody.querySelectorAll('.att-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const alId = btn.dataset.al;
+      const est = btn.dataset.est;
+      tutorAsistenciasMap[alId] = { ...(tutorAsistenciasMap[alId] || {}), estado: est };
+      renderTablaTutor();
+    });
+  });
+
+  tbody.querySelectorAll('[data-retirar-id]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      $('retirar-alumno-id').value = btn.dataset.retirarId;
+      $('retirar-alumno-nombre').textContent = `Estudiante: ${btn.dataset.retirarName}`;
+      $('modal-retirar-alumno').classList.remove('hidden');
+    });
+  });
+
+  actualizarContadoresTutor();
+}
+
+// RETIRAR ALUMNO (LÓGICO O DEFINITIVO)
+$('btn-confirmar-retiro-logico').addEventListener('click', async () => {
+  const id = $('retirar-alumno-id').value;
+  const { error } = await supabase.from('alumnos').update({ activo: false }).eq('id', id);
+  if (error) {
+    alert('Error al retirar alumno: ' + error.message);
+    return;
+  }
+  $('modal-retirar-alumno').classList.add('hidden');
+  showToast('Alumno retirado de la lista de asistencia ✓');
+  await cargarListaAlumnosTutor();
+});
+
+$('btn-confirmar-eliminar-bd').addEventListener('click', async () => {
+  const id = $('retirar-alumno-id').value;
+  if (!confirm('¿Eliminar definitivamente este estudiante y sus registros de la base de datos?')) return;
+  const { error } = await supabase.from('alumnos').delete().eq('id', id);
+  if (error) {
+    alert('Error al eliminar alumno: ' + error.message);
+    return;
+  }
+  $('modal-retirar-alumno').classList.add('hidden');
+  showToast('Alumno eliminado de la base de datos ✓');
+  await cargarListaAlumnosTutor();
+});
+
+function actualizarContadoresTutor() {
+  let p = 0, f = 0, fj = 0;
+  tutorAlumnos.forEach(al => {
+    const st = tutorAsistenciasMap[al.id]?.estado;
+    if (st === 'presente') p++;
+    else if (st === 'falta') f++;
+    else if (st === 'falta_justificada') fj++;
+  });
+  $('count-p').textContent = p;
+  $('count-f').textContent = f;
+  $('count-fj').textContent = fj;
+}
+
+$('btn-mark-all-present').addEventListener('click', () => {
+  tutorAlumnos.forEach(al => {
+    if (tutorAsistenciasMap[al.id]?.estado !== 'falta_justificada') {
+      tutorAsistenciasMap[al.id] = { ...(tutorAsistenciasMap[al.id] || {}), estado: 'presente' };
+    }
+  });
+  renderTablaTutor();
+});
+
+$('btn-save-attendance').addEventListener('click', async () => {
+  const sinMarcar = tutorAlumnos.filter(al => !tutorAsistenciasMap[al.id]?.estado);
+  if (sinMarcar.length > 0) {
+    alert(`Falta marcar asistencia a ${sinMarcar.length} alumno(s) antes de guardar.`);
+    return;
+  }
+
+  const btn = $('btn-save-attendance');
+  btn.disabled = true;
+  btn.textContent = 'Guardando...';
+
+  const fecha = $('tutor-fecha').value;
+  const turno = $('tutor-turno').value;
+  const gradoId = $('tutor-grado').value;
+
+  const payload = tutorAlumnos
+    .filter(al => tutorAsistenciasMap[al.id]?.estado !== 'falta_justificada')
+    .map(al => ({
+      sede_id: currentProfile.sede_id,
+      turno,
+      grado_id: gradoId,
+      alumno_id: al.id,
+      fecha,
+      estado: tutorAsistenciasMap[al.id].estado,
+      registrado_por: currentProfile.id
+    }));
+
+  const { error } = await supabase
+    .from('asistencias')
+    .upsert(payload, { onConflict: 'alumno_id,fecha' });
+
+  btn.disabled = false;
+  btn.textContent = 'Guardar Asistencia del Salón';
+
+  if (error) {
+    alert('Error al guardar asistencia: ' + error.message);
+    return;
+  }
+
+  showToast('Asistencia guardada correctamente ✓');
+  await cargarListaAlumnosTutor();
+});
+
+$('btn-tutor-pdf').addEventListener('click', async () => {
+  const filas = tutorAlumnos.map(al => {
+    const reg = tutorAsistenciasMap[al.id];
+    return {
+      apellidos: al.apellidos,
+      nombres: al.nombres,
+      estado: reg?.estado || '',
+      motivo_justificacion: reg?.motivo_justificacion || '',
+      secretaria_nombre: reg?.justificador
+        ? `${reg.justificador.nombres} ${reg.justificador.apellidos}`
+        : ''
+    };
+  });
+
+  await generarPdfSalon({
+    sedeId: currentProfile.sede_id,
+    turno: $('tutor-turno').value,
+    gradoNombre: tutorGradoActual?.nombre || '',
+    fecha: $('tutor-fecha').value,
+    tutorNombre: $('tutor-encargado-nombre').textContent,
+    filas,
+    onPreview: abrirVisorPdf
+  });
+});
+
+// MODAL AGREGAR ALUMNO INDIVIDUAL
+$('btn-open-add-student').addEventListener('click', () => {
+  $('form-add-student').reset();
+  $('st-form-error').classList.add('hidden');
+  $('btn-submit-student').disabled = true;
+  $('modal-student-context').textContent =
+    `${SEDES_NOMBRES[currentProfile.sede_id]} • ${$('tutor-turno').value} • ${tutorGradoActual?.nombre || ''}`;
+  $('modal-add-student').classList.remove('hidden');
+});
+
+function validarCamposAlumnoNuevo() {
+  const nombres = $('st-nombres').value.trim();
+  const apellidos = $('st-apellidos').value.trim();
+  const celular = $('st-celular').value.trim();
+  const valido = nombres.length >= 2 && apellidos.length >= 2 && /^9[0-9]{8}$/.test(celular);
+  $('btn-submit-student').disabled = !valido;
+  return valido;
+}
+
+['st-nombres', 'st-apellidos', 'st-celular'].forEach(id => {
+  $(id).addEventListener('input', validarCamposAlumnoNuevo);
+});
+
+$('form-add-student').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!validarCamposAlumnoNuevo()) return;
+
+  const btn = $('btn-submit-student');
+  btn.disabled = true;
+
+  const { error } = await supabase.from('alumnos').insert({
+    sede_id: currentProfile.sede_id,
+    turno: $('tutor-turno').value,
+    grado_id: $('tutor-grado').value,
+    nombres: $('st-nombres').value.trim(),
+    apellidos: $('st-apellidos').value.trim(),
+    celular_apoderado: $('st-celular').value.trim()
+  });
+
+  if (error) {
+    $('st-form-error').textContent = 'Verifica que nombres, apellidos y celular de 9 dígitos estén completos.';
+    $('st-form-error').classList.remove('hidden');
+    btn.disabled = false;
+    return;
+  }
+
+  $('modal-add-student').classList.add('hidden');
+  showToast('Alumno agregado al salón ✓');
+  await cargarListaAlumnosTutor();
+});
+
+// ============================================================================
+// 3. VISTA SECRETARÍA: FALTAS, WHATSAPP Y JUSTIFICACIONES (CON NOMBRE SECRETARIA)
+// ============================================================================
+async function initVistaSecretariaFaltas() {
+  const sedeId = currentProfile.sede_id;
+  $('sec-sede').innerHTML = `<option value="${sedeId}">${SEDES_NOMBRES[sedeId]}</option>`;
+  $('sec-fecha').value = fechaHoyPeru();
+
+  const { data: grados } = await supabase
+    .from('grados')
+    .select('*')
+    .eq('sede_id', sedeId)
+    .order('turno')
+    .order('nombre');
+
+  $('sec-grado').innerHTML = '<option value="TODOS">Todos los grados</option>' +
+    (grados || []).map(g => `<option value="${g.id}">${escapeHtml(g.nombre)} (${g.turno})</option>`).join('');
+
+  await cargarFaltasSecretaria();
+}
+
+['sec-fecha', 'sec-turno', 'sec-grado', 'sec-estado'].forEach(id => {
+  $(id).addEventListener('change', cargarFaltasSecretaria);
+});
+
+async function cargarFaltasSecretaria() {
+  const fecha = $('sec-fecha').value;
+  const turno = $('sec-turno').value;
+  const gradoId = $('sec-grado').value;
+  const estado = $('sec-estado').value;
+
+  let query = supabase
+    .from('asistencias')
+    .select('*, alumnos(nombres, apellidos, celular_apoderado), grados(nombre), justificador:perfiles!justificado_por(nombres, apellidos)')
+    .eq('sede_id', currentProfile.sede_id)
+    .eq('fecha', fecha)
+    .order('updated_at', { ascending: false });
+
+  if (turno !== 'TODOS') query = query.eq('turno', turno);
+  if (gradoId !== 'TODOS') query = query.eq('grado_id', gradoId);
+  if (estado === 'falta') query = query.eq('estado', 'falta');
+  else if (estado === 'FALTAS_Y_JUST') query = query.in('estado', ['falta', 'falta_justificada']);
+
+  const { data, error } = await query;
+  const tbody = $('sec-faltas-tbody');
+
+  if (error) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">Error: ${error.message}</td></tr>`;
+    return;
+  }
+
+  secRegistrosActuales = data || [];
+
+  if (secRegistrosActuales.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No hay registros para los filtros seleccionados.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = secRegistrosActuales.map(r => {
+    const alumnoNombre = `${r.alumnos.apellidos}, ${r.alumnos.nombres}`;
+    const cel = r.alumnos.celular_apoderado;
+    const mensajeWa = encodeURIComponent(
+      `Estimado(a) padre/madre de familia, le saludamos de Academia Rockefeller (Sede ${SEDES_NOMBRES[currentProfile.sede_id]}). ` +
+      `Le informamos que el estudiante ${r.alumnos.nombres} ${r.alumnos.apellidos} del salón ${r.grados?.nombre || ''} (Turno ${r.turno}) ` +
+      `registró INASISTENCIA el día ${formatearFechaLatam(r.fecha)}. Agradeceremos comunicarse con Secretaría.`
+    );
+
+    const secNombre = r.justificador
+      ? `${r.justificador.nombres} ${r.justificador.apellidos}`
+      : '';
+
+    const estadoHtml =
+      r.estado === 'presente' ? '<span class="badge badge-green">Presente</span>' :
+      r.estado === 'falta' ? '<span class="badge badge-red">Falta</span>' :
+      `<span class="badge badge-amber">Justificada</span>
+       <div class="muted" style="font-size:0.78rem; margin-top:3px;">
+         <strong>Motivo:</strong> ${escapeHtml(r.motivo_justificacion || '')}<br>
+         <strong>Justificó:</strong> ${escapeHtml(secNombre || 'Secretaría')}
+       </div>`;
+
+    const waBadge = r.notificado_whatsapp
+      ? '<span class="badge badge-green">Avisado ✓</span>'
+      : '<span class="badge badge-red">Pendiente</span>';
+
+    return `
+      <tr>
+        <td><strong>${escapeHtml(alumnoNombre)}</strong></td>
+        <td>${escapeHtml(r.grados?.nombre || '')} <small class="muted">(${r.turno})</small></td>
+        <td><strong>${escapeHtml(cel)}</strong></td>
+        <td>${estadoHtml}</td>
+        <td>${waBadge}</td>
+        <td style="display:flex; gap:6px; flex-wrap:wrap;">
+          ${r.estado !== 'presente'
+            ? `<a href="https://wa.me/51${cel}?text=${mensajeWa}" target="_blank" class="btn-whatsapp" data-wa-id="${r.id}">WhatsApp</a>`
+            : ''}
+          ${r.estado === 'falta'
+            ? `<button type="button" class="btn btn-sm btn-outline" data-just-id="${r.id}" data-just-name="${escapeHtml(alumnoNombre)}">Justificar</button>`
+            : ''}
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  tbody.querySelectorAll('[data-wa-id]').forEach(link => {
+    link.addEventListener('click', async () => {
+      const id = link.dataset.waId;
+      await supabase
+        .from('asistencias')
+        .update({ notificado_whatsapp: true, fecha_notificacion: new Date().toISOString() })
+        .eq('id', id);
+      setTimeout(cargarFaltasSecretaria, 600);
+    });
+  });
+
+  tbody.querySelectorAll('[data-just-id]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      $('justify-asistencia-id').value = btn.dataset.justId;
+      $('justify-student-name').textContent = `Alumno: ${btn.dataset.justName}`;
+      $('justify-secretaria-info').textContent = `Registrado por: ${currentProfile.nombres} ${currentProfile.apellidos}`;
+      $('justify-motivo').value = '';
+      $('modal-justify').classList.remove('hidden');
+    });
+  });
+}
+
+$('form-justify').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = $('justify-asistencia-id').value;
+  const motivo = $('justify-motivo').value.trim();
+
+  const { error } = await supabase
+    .from('asistencias')
+    .update({ estado: 'falta_justificada', motivo_justificacion: motivo })
+    .eq('id', id);
+
+  if (error) {
+    alert(error.message);
+    return;
+  }
+
+  $('modal-justify').classList.add('hidden');
+  showToast('Falta cambiada a Justificada ✓');
+  await cargarFaltasSecretaria();
+});
+
+$('btn-sec-pdf').addEventListener('click', async () => {
+  await generarPdfSecretariaFaltas({
+    sedeId: currentProfile.sede_id,
+    fecha: $('sec-fecha').value,
+    filas: secRegistrosActuales,
+    onPreview: abrirVisorPdf
+  });
+});
+
+// ============================================================================
+// 4. VISTA SECRETARÍA: CARGA MASIVA POR EXCEL ENUMERADO (1 AL 40)
+// ============================================================================
+async function initVistaSecretariaCarga() {
+  const sedeId = currentProfile.sede_id;
+  $('bulk-sede').innerHTML = `<option value="${sedeId}">${SEDES_NOMBRES[sedeId]}</option>`;
+  await cargarGradosBulk();
+}
+
+async function cargarGradosBulk() {
+  const { data: grados } = await supabase
+    .from('grados')
+    .select('*')
+    .eq('sede_id', currentProfile.sede_id)
+    .eq('turno', $('bulk-turno').value)
+    .order('nivel')
+    .order('nombre');
+
+  $('bulk-grado').innerHTML = (grados || [])
+    .map(g => `<option value="${g.id}">${escapeHtml(g.nivel)} — ${escapeHtml(g.nombre)}</option>`)
+    .join('');
+}
+
+$('bulk-turno').addEventListener('change', cargarGradosBulk);
+
+$('btn-download-template').addEventListener('click', () => {
+  const wb = XLSX.utils.book_new();
+  const filasPlantilla = [
+    { 'N°': 1, Apellidos: 'Rojas Mendoza', Nombres: 'María Elena', Celular_Apoderado: '964112233' }
+  ];
+  for (let i = 2; i <= 40; i++) {
+    filasPlantilla.push({
+      'N°': i,
+      Apellidos: '',
+      Nombres: '',
+      Celular_Apoderado: ''
+    });
+  }
+  const ws = XLSX.utils.json_to_sheet(filasPlantilla);
+  ws['!cols'] = [
+    { wch: 6 },
+    { wch: 26 },
+    { wch: 24 },
+    { wch: 20 }
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, 'Lista_Alumnos');
+  XLSX.writeFile(wb, 'Plantilla_Alumnos_Enumerada_Rockefeller.xlsx');
+});
+
+$('bulk-file-input').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = (evt) => {
+    const wb = XLSX.read(evt.target.result, { type: 'binary' });
+    const sheet = wb.Sheets[wb.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+
+    let errores = 0;
+    bulkFilasValidas = [];
+    const htmlRowsList = [];
+
+    rows.forEach((row, idx) => {
+      const numero = row['N°'] || row['N'] || row['Numero'] || (idx + 1);
+      const apellidos = String(row.Apellidos || row.apellidos || '').trim();
+      const nombres = String(row.Nombres || row.nombres || '').trim();
+      const celular = String(row.Celular_Apoderado || row.celular_apoderado || row.Celular || '').replace(/\D/g, '');
+
+      // Si la fila pre-enumerada está vacía (ej. filas 15 a 40), la omitimos sin marcar error
+      if (!apellidos && !nombres && !celular) {
+        return;
+      }
+
+      const problemas = [];
+      if (apellidos.length < 2) problemas.push('Falta Apellidos');
+      if (nombres.length < 2) problemas.push('Falta Nombres');
+      if (!/^9[0-9]{8}$/.test(celular)) problemas.push('Celular inválido (9 dígitos empezando con 9)');
+
+      if (problemas.length > 0) {
+        errores++;
+        htmlRowsList.push(`<tr class="row-invalid">
+          <td>${escapeHtml(String(numero))}</td>
+          <td>${escapeHtml(apellidos)}</td>
+          <td>${escapeHtml(nombres)}</td>
+          <td>${escapeHtml(celular)}</td>
+          <td><span class="badge badge-red">${problemas.join(' • ')}</span></td>
+        </tr>`);
+      } else {
+        bulkFilasValidas.push({ nombres, apellidos, celular_apoderado: celular });
+        htmlRowsList.push(`<tr>
+          <td>${escapeHtml(String(numero))}</td>
+          <td>${escapeHtml(apellidos)}</td>
+          <td>${escapeHtml(nombres)}</td>
+          <td>${escapeHtml(celular)}</td>
+          <td><span class="badge badge-green">Correcto ✓</span></td>
+        </tr>`);
+      }
+    });
+
+    $('bulk-preview-tbody').innerHTML = htmlRowsList.join('');
+    $('bulk-preview-box').classList.remove('hidden');
+
+    const summary = $('bulk-validation-summary');
+    summary.classList.remove('hidden', 'alert-error', 'alert-success');
+
+    if (bulkFilasValidas.length === 0 && errores === 0) {
+      summary.classList.add('alert-error');
+      summary.textContent = 'El archivo Excel no contiene alumnos llenados.';
+      $('btn-confirm-bulk').disabled = true;
+    } else if (errores > 0) {
+      summary.classList.add('alert-error');
+      summary.textContent = `Se encontraron ${errores} fila(s) incompletas. Corrige el Excel y vuelve a subirlo.`;
+      $('btn-confirm-bulk').disabled = true;
+    } else {
+      summary.classList.add('alert-success');
+      summary.textContent = `${bulkFilasValidas.length} alumnos listos para importar sin errores.`;
+      $('btn-confirm-bulk').disabled = false;
+    }
+  };
+  reader.readAsBinaryString(file);
+});
+
+$('btn-confirm-bulk').addEventListener('click', async () => {
+  const btn = $('btn-confirm-bulk');
+  btn.disabled = true;
+  btn.textContent = 'Importando...';
+
+  const payload = bulkFilasValidas.map(al => ({
+    sede_id: currentProfile.sede_id,
+    turno: $('bulk-turno').value,
+    grado_id: $('bulk-grado').value,
+    nombres: al.nombres,
+    apellidos: al.apellidos,
+    celular_apoderado: al.celular_apoderado
+  }));
+
+  const { error } = await supabase.from('alumnos').insert(payload);
+
+  btn.textContent = 'Importar Alumnos al Salón';
+  if (error) {
+    alert('Error al importar: ' + error.message);
+    btn.disabled = false;
+    return;
+  }
+
+  showToast(`${payload.length} alumnos importados correctamente ✓`);
+  $('bulk-file-input').value = '';
+  $('bulk-preview-box').classList.add('hidden');
+  $('bulk-validation-summary').classList.add('hidden');
+});
+
+// ============================================================================
+// 5. VISTA DIRECTOR (ADMIN) Y COORDINADOR: CONSOLIDADO + DETALLE POR ALUMNO
+// ============================================================================
+async function initVistaAdminResumen() {
+  $('admin-fecha').value = fechaHoyPeru();
+  const sedeSel = $('admin-sede');
+
+  if (currentProfile.rol === 'coordinador') {
+    $('resumen-titulo').textContent = `Asistencia de Sede ${SEDES_NOMBRES[currentProfile.sede_id]}`;
+    $('resumen-subtitulo').textContent = 'Revisa qué alumnos asistieron, faltaron o tienen justificación en cada salón de tu sede.';
+    sedeSel.innerHTML = `<option value="${currentProfile.sede_id}">${SEDES_NOMBRES[currentProfile.sede_id]}</option>`;
+    sedeSel.disabled = true;
+  } else {
+    $('resumen-titulo').textContent = 'Reporte Consolidado por Sedes (Director)';
+    $('resumen-subtitulo').textContent = 'Supervisión general y detalle individual de alumnos por salón en Jauja, Huancayo y Acolla.';
+    sedeSel.disabled = false;
+  }
+
+  await cargarAdminResumen();
+}
+
+['admin-sede', 'admin-turno', 'admin-fecha'].forEach(id => {
+  $(id).addEventListener('change', cargarAdminResumen);
+});
+
+async function cargarAdminResumen() {
+  const sede = currentProfile.rol === 'coordinador' ? currentProfile.sede_id : $('admin-sede').value;
+  const turno = $('admin-turno').value;
+  const fecha = $('admin-fecha').value;
+
+  let qGrados = supabase
+    .from('grados')
+    .select('*, tutor:perfiles!tutor_id(nombres, apellidos), tutor2:perfiles!tutor_id_2(nombres, apellidos)')
+    .eq('activo', true)
+    .order('sede_id')
+    .order('turno')
+    .order('nombre');
+
+  let qAsist = supabase
+    .from('asistencias')
+    .select('grado_id, alumno_id, estado, motivo_justificacion, justificador:perfiles!justificado_por(nombres, apellidos)')
+    .eq('fecha', fecha);
+
+  if (sede !== 'TODAS') {
+    qGrados = qGrados.eq('sede_id', sede);
+    qAsist = qAsist.eq('sede_id', sede);
+  }
+  if (turno !== 'TODOS') {
+    qGrados = qGrados.eq('turno', turno);
+    qAsist = qAsist.eq('turno', turno);
+  }
+
+  const [{ data: grados }, { data: asistencias }] = await Promise.all([qGrados, qAsist]);
+
+  let totP = 0, totF = 0, totFJ = 0;
+  (asistencias || []).forEach(a => {
+    if (a.estado === 'presente') totP++;
+    else if (a.estado === 'falta') totF++;
+    else if (a.estado === 'falta_justificada') totFJ++;
+  });
+
+  $('kpi-total').textContent = totP + totF + totFJ;
+  $('kpi-presentes').textContent = totP;
+  $('kpi-faltas').textContent = totF;
+  $('kpi-justificadas').textContent = totFJ;
+
+  adminResumenActual = (grados || []).map(g => {
+    const delSalon = (asistencias || []).filter(a => a.grado_id === g.id);
+    return {
+      grado_id: g.id,
+      sede_id: g.sede_id,
+      turno: g.turno,
+      grado_nombre: g.nombre,
+      tutor_nombre: formatearTutoresSalon(g),
+      presentes: delSalon.filter(a => a.estado === 'presente').length,
+      faltas: delSalon.filter(a => a.estado === 'falta').length,
+      justificadas: delSalon.filter(a => a.estado === 'falta_justificada').length
+    };
+  });
+
+  $('admin-resumen-tbody').innerHTML = adminResumenActual.map(r => `
+    <tr>
+      <td><strong>${SEDES_NOMBRES[r.sede_id]}</strong></td>
+      <td>${r.turno}</td>
+      <td>${escapeHtml(r.grado_nombre)}</td>
+      <td>${escapeHtml(r.tutor_nombre)}</td>
+      <td><span class="badge badge-green">${r.presentes}</span></td>
+      <td><span class="badge badge-red">${r.faltas}</span></td>
+      <td><span class="badge badge-amber">${r.justificadas}</span></td>
+      <td>
+        <button type="button" class="btn btn-sm btn-outline" data-ver-salon="${r.grado_id}">
+          Ver Alumnos
+        </button>
+      </td>
+    </tr>
+  `).join('');
+
+  $('admin-resumen-tbody').querySelectorAll('[data-ver-salon]').forEach(btn => {
+    btn.addEventListener('click', () => abrirDetalleAlumnosSalon(btn.dataset.verSalon));
+  });
+}
+
+async function abrirDetalleAlumnosSalon(gradoId) {
+  const infoSalon = adminResumenActual.find(r => r.grado_id === gradoId);
+  const fecha = $('admin-fecha').value;
+  if (!infoSalon) return;
+
+  const [{ data: alumnos }, { data: asistencias }] = await Promise.all([
+    supabase
+      .from('alumnos')
+      .select('*')
+      .eq('grado_id', gradoId)
+      .eq('activo', true)
+      .order('apellidos')
+      .order('nombres'),
+    supabase
+      .from('asistencias')
+      .select('*, justificador:perfiles!justificado_por(nombres, apellidos)')
+      .eq('grado_id', gradoId)
+      .eq('fecha', fecha)
+  ]);
+
+  const mapAsist = {};
+  (asistencias || []).forEach(a => { mapAsist[a.alumno_id] = a; });
+
+  const listaCompleta = (alumnos || []).map(al => {
+    const reg = mapAsist[al.id];
+    return {
+      apellidos: al.apellidos,
+      nombres: al.nombres,
+      celular_apoderado: al.celular_apoderado,
+      estado: reg?.estado || 'sin_marcar',
+      motivo_justificacion: reg?.motivo_justificacion || '',
+      secretaria_nombre: reg?.justificador
+        ? `${reg.justificador.nombres} ${reg.justificador.apellidos}`
+        : ''
+    };
+  });
+
+  detalleSalonActual = {
+    ...infoSalon,
+    fecha,
+    alumnos: listaCompleta
+  };
+
+  $('detalle-salon-titulo').textContent = `${SEDES_NOMBRES[infoSalon.sede_id]} • ${infoSalon.grado_nombre} (${infoSalon.turno})`;
+  $('detalle-salon-subtitulo').textContent = `Fecha: ${formatearFechaLatam(fecha)} | Tutor(es): ${infoSalon.tutor_nombre}`;
+  $('detalle-filtro-estado').value = 'TODOS';
+  renderTablaDetalleSalon();
+  $('modal-salon-detalle').classList.remove('hidden');
+}
+
+function renderTablaDetalleSalon() {
+  if (!detalleSalonActual) return;
+  const filtro = $('detalle-filtro-estado').value;
+  const filtrados = detalleSalonActual.alumnos.filter(a => filtro === 'TODOS' || a.estado === filtro);
+
+  const tbody = $('detalle-salon-tbody');
+  if (filtrados.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No hay alumnos en esta categoría.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtrados.map((a, i) => {
+    const badge =
+      a.estado === 'presente' ? '<span class="badge badge-green">Presente</span>' :
+      a.estado === 'falta' ? '<span class="badge badge-red">Falta</span>' :
+      a.estado === 'falta_justificada' ? '<span class="badge badge-amber">Falta Justificada</span>' :
+      '<span class="badge">Sin marcar</span>';
+
+    const detalleTexto = a.estado === 'falta_justificada'
+      ? `<strong>Motivo:</strong> ${escapeHtml(a.motivo_justificacion)} <br><small class="muted"><strong>Justificó:</strong> ${escapeHtml(a.secretaria_nombre || 'Secretaría')}</small>`
+      : (a.estado === 'presente' ? 'Asistió a clases' : (a.estado === 'falta' ? 'No asistió' : '-'));
+
+    return `
+      <tr>
+        <td style="text-align:center; font-weight:700;">${i + 1}</td>
+        <td><strong>${escapeHtml(a.apellidos)}</strong>, ${escapeHtml(a.nombres)}</td>
+        <td>${escapeHtml(a.celular_apoderado)}</td>
+        <td>${badge}</td>
+        <td>${detalleTexto}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+$('detalle-filtro-estado').addEventListener('change', renderTablaDetalleSalon);
+
+$('btn-detalle-ver-pdf').addEventListener('click', async () => {
+  if (!detalleSalonActual) return;
+  await generarPdfSalon({
+    sedeId: detalleSalonActual.sede_id,
+    turno: detalleSalonActual.turno,
+    gradoNombre: detalleSalonActual.grado_nombre,
+    fecha: detalleSalonActual.fecha,
+    tutorNombre: detalleSalonActual.tutor_nombre,
+    filas: detalleSalonActual.alumnos,
+    onPreview: abrirVisorPdf
+  });
+});
+
+$('btn-admin-pdf').addEventListener('click', async () => {
+  const sede = currentProfile.rol === 'coordinador' ? currentProfile.sede_id : $('admin-sede').value;
+  await generarPdfAdminConsolidado({
+    sedeFiltro: sede,
+    fecha: $('admin-fecha').value,
+    filas: adminResumenActual,
+    onPreview: abrirVisorPdf
+  });
+});
+
+$('btn-admin-pdf-detallado').addEventListener('click', async () => {
+  const sede = currentProfile.rol === 'coordinador' ? currentProfile.sede_id : $('admin-sede').value;
+  const turno = $('admin-turno').value;
+  const fecha = $('admin-fecha').value;
+
+  let qAlumnos = supabase
+    .from('alumnos')
+    .select('id, grado_id, apellidos, nombres, celular_apoderado')
+    .eq('activo', true)
+    .order('apellidos')
+    .order('nombres');
+
+  let qAsist = supabase
+    .from('asistencias')
+    .select('alumno_id, grado_id, estado, motivo_justificacion, justificador:perfiles!justificado_por(nombres, apellidos)')
+    .eq('fecha', fecha);
+
+  if (sede !== 'TODAS') {
+    qAlumnos = qAlumnos.eq('sede_id', sede);
+    qAsist = qAsist.eq('sede_id', sede);
+  }
+  if (turno !== 'TODOS') {
+    qAlumnos = qAlumnos.eq('turno', turno);
+    qAsist = qAsist.eq('turno', turno);
+  }
+
+  const [{ data: alumnos }, { data: asistencias }] = await Promise.all([qAlumnos, qAsist]);
+  const mapAsist = {};
+  (asistencias || []).forEach(a => { mapAsist[a.alumno_id] = a; });
+
+  const bloquesSalones = adminResumenActual
+    .map(salon => {
+      const alsSalon = (alumnos || [])
+        .filter(a => a.grado_id === salon.grado_id)
+        .map(a => {
+          const reg = mapAsist[a.id];
+          return {
+            apellidos: a.apellidos,
+            nombres: a.nombres,
+            celular_apoderado: a.celular_apoderado,
+            estado: reg?.estado || 'sin_marcar',
+            motivo_justificacion: reg?.motivo_justificacion || '',
+            secretaria_nombre: reg?.justificador
+              ? `${reg.justificador.nombres} ${reg.justificador.apellidos}`
+              : ''
+          };
+        });
+      return { ...salon, alumnos: alsSalon };
+    })
+    .filter(b => b.alumnos.length > 0);
+
+  await generarPdfDetalladoSedes({
+    sedeFiltro: sede,
+    fecha,
+    bloquesSalones,
+    onPreview: abrirVisorPdf
+  });
+});
+
+$('btn-admin-export-excel').addEventListener('click', async () => {
+  const sedeFiltro = currentProfile.rol === 'coordinador' ? currentProfile.sede_id : $('admin-sede').value;
+
+  let qAl = supabase.from('alumnos').select('sede_id, turno, nombres, apellidos, celular_apoderado, activo, grados(nombre)');
+  let qAs = supabase.from('asistencias').select('fecha, sede_id, turno, estado, motivo_justificacion, alumnos(apellidos, nombres), grados(nombre), justificador:perfiles!justificado_por(nombres, apellidos)');
+
+  if (sedeFiltro !== 'TODAS') {
+    qAl = qAl.eq('sede_id', sedeFiltro);
+    qAs = qAs.eq('sede_id', sedeFiltro);
+  }
+
+  const [{ data: alumnos }, { data: asistencias }] = await Promise.all([qAl, qAs]);
+
+  const wb = XLSX.utils.book_new();
+  const wsAl = XLSX.utils.json_to_sheet((alumnos || []).map(a => ({
+    Sede: SEDES_NOMBRES[a.sede_id],
+    Turno: a.turno,
+    Salon: a.grados?.nombre || '',
+    Apellidos: a.apellidos,
+    Nombres: a.nombres,
+    Celular_Apoderado: a.celular_apoderado,
+    Estado_Alumno: a.activo ? 'Activo' : 'Retirado'
+  })));
+  const wsAs = XLSX.utils.json_to_sheet((asistencias || []).map(x => ({
+    Fecha: x.fecha,
+    Sede: SEDES_NOMBRES[x.sede_id],
+    Turno: x.turno,
+    Salon: x.grados?.nombre || '',
+    Alumno: `${x.alumnos?.apellidos || ''}, ${x.alumnos?.nombres || ''}`,
+    Estado: x.estado,
+    Motivo: x.motivo_justificacion || '',
+    Justificado_Por: x.justificador ? `${x.justificador.nombres} ${x.justificador.apellidos}` : ''
+  })));
+
+  XLSX.utils.book_append_sheet(wb, wsAl, 'Alumnos');
+  XLSX.utils.book_append_sheet(wb, wsAs, 'Asistencias');
+  XLSX.writeFile(wb, `Respaldo_Academia_Rockefeller_${fechaHoyPeru()}.xlsx`);
+});
+
+// ============================================================================
+// 6. SALONES Y TUTORES (ADMIN Y COORDINADOR — MÁXIMO 2 TUTORES POR SALÓN)
+// ============================================================================
+async function initVistaAdminSalones() {
+  const sedeFilter = $('salones-filter-sede');
+  if (currentProfile.rol === 'coordinador') {
+    $('salones-titulo').textContent = `Delegar Tutores — Sede ${SEDES_NOMBRES[currentProfile.sede_id]}`;
+    $('salones-subtitulo').textContent = 'Asigna 1 o hasta 2 tutores encargados para cada salón de tu sede.';
+    sedeFilter.innerHTML = `<option value="${currentProfile.sede_id}">${SEDES_NOMBRES[currentProfile.sede_id]}</option>`;
+    sedeFilter.disabled = true;
+  } else {
+    $('salones-titulo').textContent = 'Asignación de Tutores y Creación de Salones';
+    $('salones-subtitulo').textContent = 'Cada salón puede tener 1 o como máximo 2 tutores encargados.';
+    sedeFilter.disabled = false;
+  }
+
+  await cargarTablaSalonesAdmin();
+}
+
+['salones-filter-sede', 'salones-filter-turno'].forEach(id => {
+  $(id).addEventListener('change', cargarTablaSalonesAdmin);
+});
+
+async function cargarTablaSalonesAdmin() {
+  const sede = currentProfile.rol === 'coordinador' ? currentProfile.sede_id : $('salones-filter-sede').value;
+  const turno = $('salones-filter-turno').value;
+
+  const [{ data: grados }, { data: tutores }] = await Promise.all([
+    supabase.from('grados').select('*').eq('sede_id', sede).eq('turno', turno).order('nivel').order('nombre'),
+    supabase.from('perfiles').select('*').eq('sede_id', sede).eq('rol', 'tutor').eq('activo', true)
+  ]);
+
+  $('admin-salones-tbody').innerHTML = (grados || []).map(g => {
+    const opts1 = '<option value="">-- Sin tutor asignado --</option>' +
+      (tutores || []).map(t => `<option value="${t.id}" ${g.tutor_id === t.id ? 'selected' : ''}>${escapeHtml(t.nombres)} ${escapeHtml(t.apellidos)}</option>`).join('');
+
+    const opts2 = '<option value="">-- Ninguno (solo 1 tutor) --</option>' +
+      (tutores || []).map(t => `<option value="${t.id}" ${g.tutor_id_2 === t.id ? 'selected' : ''}>${escapeHtml(t.nombres)} ${escapeHtml(t.apellidos)}</option>`).join('');
+
+    return `
+      <tr>
+        <td>${escapeHtml(g.nivel)}</td>
+        <td><strong>${escapeHtml(g.nombre)}</strong></td>
+        <td><select id="sel-tutor1-${g.id}">${opts1}</select></td>
+        <td><select id="sel-tutor2-${g.id}">${opts2}</select></td>
+        <td><button type="button" class="btn btn-sm btn-primary" data-save-grado="${g.id}">Guardar</button></td>
+      </tr>
+    `;
+  }).join('');
+
+  $('admin-salones-tbody').querySelectorAll('[data-save-grado]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.saveGrado;
+      const tutorId1 = $(`sel-tutor1-${id}`).value || null;
+      const tutorId2 = $(`sel-tutor2-${id}`).value || null;
+
+      if (tutorId1 && tutorId2 && tutorId1 === tutorId2) {
+        alert('No puedes asignar al mismo tutor dos veces en el mismo salón. Elige tutores distintos o deja el segundo en "Ninguno".');
+        return;
+      }
+
+      const { error } = await supabase
+        .from('grados')
+        .update({ tutor_id: tutorId1, tutor_id_2: tutorId2 })
+        .eq('id', id);
+
+      if (error) alert(error.message);
+      else showToast('Tutor(es) asignado(s) al salón ✓');
+    });
+  });
+}
+
+$('btn-open-new-grado').addEventListener('click', () => {
+  $('form-new-grado').reset();
+  if (currentProfile.rol === 'coordinador') {
+    $('ng-sede').value = currentProfile.sede_id;
+    $('ng-sede').disabled = true;
+  } else {
+    $('ng-sede').disabled = false;
+  }
+  $('modal-new-grado').classList.remove('hidden');
+});
+
+$('form-new-grado').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const sedeVal = currentProfile.rol === 'coordinador' ? currentProfile.sede_id : $('ng-sede').value;
+  const { error } = await supabase.from('grados').insert({
+    sede_id: sedeVal,
+    turno: $('ng-turno').value,
+    nivel: $('ng-nivel').value,
+    nombre: $('ng-nombre').value.trim()
+  });
+
+  if (error) {
+    alert('Error al crear salón: ' + error.message);
+    return;
+  }
+
+  $('modal-new-grado').classList.add('hidden');
+  showToast('Salón creado correctamente ✓');
+  await cargarTablaSalonesAdmin();
+});
+
+// ============================================================================
+// 7. USUARIOS Y ROLES (ADMIN — CREAR, ACTIVAR/DESACTIVAR Y ELIMINAR PERSONAL)
+// ============================================================================
+async function initVistaAdminUsuarios() {
+  const { data: perfiles } = await supabase
+    .from('perfiles')
+    .select('*')
+    .order('rol')
+    .order('sede_id');
+
+  $('admin-usuarios-tbody').innerHTML = (perfiles || []).map(p => `
+    <tr>
+      <td><strong>${escapeHtml(p.nombres)} ${escapeHtml(p.apellidos)}</strong></td>
+      <td><span class="badge badge-gold">${p.rol.toUpperCase()}</span></td>
+      <td>${p.sede_id ? SEDES_NOMBRES[p.sede_id] : 'Todas'}</td>
+      <td>${p.activo ? '<span class="badge badge-green">Activo</span>' : '<span class="badge badge-red">Inactivo</span>'}</td>
+      <td style="display:flex; gap:6px; flex-wrap:wrap;">
+        ${p.id !== currentProfile.id
+          ? `<button type="button" class="btn btn-sm btn-outline" data-toggle-user="${p.id}" data-activo="${p.activo}">
+              ${p.activo ? 'Desactivar' : 'Activar'}
+            </button>
+            <button type="button" class="btn btn-sm btn-danger-outline" data-delete-user="${p.id}" data-delete-name="${escapeHtml(p.nombres + ' ' + p.apellidos)}">
+              Eliminar
+            </button>`
+          : '<span class="muted">Tu cuenta (Director)</span>'}
+      </td>
+    </tr>
+  `).join('');
+
+  $('admin-usuarios-tbody').querySelectorAll('[data-toggle-user]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.toggleUser;
+      const nuevoEstado = btn.dataset.activo !== 'true';
+      await supabase.from('perfiles').update({ activo: nuevoEstado }).eq('id', id);
+      showToast('Estado actualizado ✓');
+      await initVistaAdminUsuarios();
+    });
+  });
+
+  $('admin-usuarios-tbody').querySelectorAll('[data-delete-user]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.deleteUser;
+      const nombre = btn.dataset.deleteName;
+      if (!confirm(`¿Seguro que deseas ELIMINAR permanentemente a "${nombre}" del sistema? Esta acción revocará su acceso de inmediato.`)) {
+        return;
+      }
+
+      const { error } = await supabase.rpc('eliminar_personal', { p_user_id: id });
+      if (error) {
+        alert('Error al eliminar personal: ' + error.message);
+        return;
+      }
+
+      showToast(`Personal "${nombre}" eliminado del sistema ✓`);
+      await initVistaAdminUsuarios();
+    });
+  });
+}
+
+$('btn-open-new-user').addEventListener('click', () => {
+  $('form-new-user').reset();
+  $('nu-error').classList.add('hidden');
+  $('modal-new-user').classList.remove('hidden');
+});
+
+$('form-new-user').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('btn-submit-user');
+  const errBox = $('nu-error');
+  errBox.classList.add('hidden');
+  btn.disabled = true;
+
+  const email = $('nu-email').value.trim();
+  const password = $('nu-password').value;
+  const nombres = $('nu-nombres').value.trim();
+  const apellidos = $('nu-apellidos').value.trim();
+  const rol = $('nu-rol').value;
+  const sede_id = $('nu-sede').value;
+
+  const { data: authData, error: authErr } = await supabaseAdminAuth.auth.signUp({ email, password });
+
+  if (authErr || !authData?.user) {
+    errBox.textContent = authErr?.message || 'No se pudo registrar el correo.';
+    errBox.classList.remove('hidden');
+    btn.disabled = false;
+    return;
+  }
+
+  const { error: perfErr } = await supabase.from('perfiles').insert({
+    id: authData.user.id,
+    nombres,
+    apellidos,
+    rol,
+    sede_id
+  });
+
+  btn.disabled = false;
+  if (perfErr) {
+    errBox.textContent = 'Error al asignar perfil: ' + perfErr.message;
+    errBox.classList.remove('hidden');
+    return;
+  }
+
+  $('modal-new-user').classList.add('hidden');
+  showToast('Usuario creado y asignado correctamente ✓');
+  await initVistaAdminUsuarios();
+});
+
+// CIERRE DE MODALES Y SERVICE WORKER
+document.querySelectorAll('[data-close]').forEach(btn => {
+  btn.addEventListener('click', () => $(btn.dataset.close).classList.add('hidden'));
+});
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./service-worker.js').catch(() => {});
+}
+
+// Solo mantiene sesión si la pestaña sigue abierta (sessionStorage)
+supabase.auth.getSession().then(({ data: { session } }) => {
+  if (session?.user) cargarPerfilYArrancar(session.user);
+});

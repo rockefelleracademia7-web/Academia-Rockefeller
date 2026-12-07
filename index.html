@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Academia Rockefeller | Registro de Asistencia</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" href="img/icon-192.png" />
+  <link rel="apple-touch-icon" href="img/icon-192.png" />
+  <meta name="theme-color" content="#0b1f4d" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+
+  <!-- Librerías CDN: Supabase, jsPDF + AutoTable y SheetJS (Excel) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <!-- PANTALLA DE INICIO DE SESIÓN -->
+  <section id="login-view" class="login-wrapper">
+    <div class="login-card">
+      <img src="img/logo.jpg" alt="Logo Academia Rockefeller" class="login-logo" onerror="this.src='img/icon-512.png'" />
+      <h1>Academia Rockefeller</h1>
+      <p class="login-subtitle">Sistema Institucional de Asistencia de Alumnos</p>
+
+      <form id="login-form" class="form-stack">
+        <div class="form-group">
+          <label for="login-email">Correo institucional</label>
+          <input type="email" id="login-email" placeholder="usuario@academiarockefeller.com" required />
+        </div>
+        <div class="form-group">
+          <label for="login-password">Contraseña</label>
+          <input type="password" id="login-password" placeholder="••••••••" required />
+        </div>
+        <div id="login-error" class="alert alert-error hidden"></div>
+        <button type="submit" id="btn-login" class="btn btn-primary btn-full">Ingresar al Sistema</button>
+      </form>
+
+      <div id="install-banner-login" class="install-box">
+        <button type="button" id="btn-install-pwa-login" class="btn btn-gold btn-full">
+          Instalar App en este dispositivo
+        </button>
+      </div>
+
+      <p class="login-footer">Sedes: Jauja • Huancayo • Acolla</p>
+    </div>
+  </section>
+
+  <!-- APLICACIÓN PRINCIPAL -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-banner-box">
+        <img src="img/banner.jpg" alt="Academia Rockefeller - Registro de Asistencia" class="topbar-banner"
+             onerror="if(!this.dataset.triedPng){this.dataset.triedPng='1';this.src='img/banner.png';}else{this.style.display='none';document.getElementById('banner-fallback').classList.remove('hidden');}" />
+        <div id="banner-fallback" class="banner-fallback hidden">
+          <strong>ACADEMIA ROCKEFELLER</strong> — REGISTRO DE ASISTENCIA
+        </div>
+      </div>
+      <div class="topbar-user">
+        <button type="button" id="btn-install-pwa-top" class="btn btn-gold btn-sm">Instalar App</button>
+        <div class="user-info">
+          <span id="user-fullname" class="user-name">Cargando...</span>
+          <div class="user-badges">
+            <span id="user-role-badge" class="badge badge-gold">ROL</span>
+            <span id="user-sede-badge" class="badge badge-navy">SEDE</span>
+          </div>
+        </div>
+        <button id="btn-logout" class="btn btn-outline-light btn-sm">Salir</button>
+      </div>
+    </header>
+
+    <nav id="main-nav" class="main-nav"></nav>
+
+    <main class="main-content">
+      <div id="global-toast" class="toast hidden"></div>
+
+      <!-- 1. VISTA TUTOR: LLAMADO DE LISTA EN SALÓN -->
+      <section id="tab-tutor" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-header-flex">
+            <div>
+              <h2>Llamado de Asistencia en Salón</h2>
+              <p class="muted">Marca Presente o Falta y guarda al terminar. Solo Secretaría puede justificar faltas.</p>
+            </div>
+            <div class="header-actions">
+              <button id="btn-open-add-student" class="btn btn-gold" disabled>+ Agregar alumno</button>
+            </div>
+          </div>
+
+          <div class="filters-grid">
+            <div class="form-group">
+              <label>Sede</label>
+              <select id="tutor-sede" disabled></select>
+            </div>
+            <div class="form-group">
+              <label>Turno</label>
+              <select id="tutor-turno">
+                <option value="MAÑANA">MAÑANA</option>
+                <option value="TARDE">TARDE</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Grado / Ciclo</label>
+              <select id="tutor-grado"></select>
+            </div>
+            <div class="form-group">
+              <label>Fecha</label>
+              <input type="date" id="tutor-fecha" />
+            </div>
+          </div>
+
+          <div id="tutor-salon-meta" class="salon-meta hidden">
+            <span><strong>Tutor(es) encargado(s):</strong> <span id="tutor-encargado-nombre">Sin asignar</span></span>
+            <span><strong>Total alumnos activos:</strong> <span id="tutor-total-count">0</span></span>
+          </div>
+
+          <div id="tutor-quick-bar" class="quick-bar hidden">
+            <button type="button" id="btn-mark-all-present" class="btn btn-sm btn-outline">Marcar todos Presente</button>
+            <div class="counters">
+              <span class="pill pill-present">Presentes: <strong id="count-p">0</strong></span>
+              <span class="pill pill-absent">Faltas: <strong id="count-f">0</strong></span>
+              <span class="pill pill-justified">Justificadas: <strong id="count-fj">0</strong></span>
+              <button type="button" id="btn-tutor-pdf" class="btn btn-sm btn-navy" disabled>
+                Ver PDF (Asistencia, Faltas y Justificadas)
+              </button>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="width: 50px; text-align:center;">N.°</th>
+                  <th>Apellidos y Nombres</th>
+                  <th style="width: 240px; text-align: center;">Estado de Asistencia</th>
+                  <th style="width: 110px; text-align: center;">Retiro</th>
+                </tr>
+              </thead>
+              <tbody id="tutor-students-tbody">
+                <tr><td colspan="4" class="empty-cell">Selecciona un grado para cargar la lista.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="card-footer-actions">
+            <button id="btn-save-attendance" class="btn btn-primary btn-lg" disabled>Guardar Asistencia del Salón</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. VISTA SECRETARÍA: CONTROL DE FALTAS, WHATSAPP Y JUSTIFICACIONES -->
+      <section id="tab-secretaria-faltas" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-header-flex">
+            <div>
+              <h2>Control de Faltas y Aviso a Apoderados</h2>
+              <p class="muted">Filtra los alumnos que faltaron, envía aviso por WhatsApp y registra justificaciones.</p>
+            </div>
+            <div class="header-actions">
+              <button id="btn-sec-pdf" class="btn btn-navy">Ver / Descargar PDF de Faltas</button>
+            </div>
+          </div>
+
+          <div class="filters-grid">
+            <div class="form-group">
+              <label>Sede</label>
+              <select id="sec-sede" disabled></select>
+            </div>
+            <div class="form-group">
+              <label>Fecha</label>
+              <input type="date" id="sec-fecha" />
+            </div>
+            <div class="form-group">
+              <label>Turno</label>
+              <select id="sec-turno">
+                <option value="TODOS">Todos los turnos</option>
+                <option value="MAÑANA">MAÑANA</option>
+                <option value="TARDE">TARDE</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Grado / Ciclo</label>
+              <select id="sec-grado">
+                <option value="TODOS">Todos los grados</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Mostrar estado</label>
+              <select id="sec-estado">
+                <option value="falta" selected>Solo Faltas sin justificar</option>
+                <option value="FALTAS_Y_JUST">Faltas y Justificadas</option>
+                <option value="TODOS">Toda la asistencia</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Alumno</th>
+                  <th>Grado / Turno</th>
+                  <th>Celular Apoderado</th>
+                  <th>Estado y Justificación</th>
+                  <th>Aviso WhatsApp</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="sec-faltas-tbody">
+                <tr><td colspan="6" class="empty-cell">Cargando registros...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. VISTA SECRETARÍA: CARGA MASIVA EXCEL E INDIVIDUAL -->
+      <section id="tab-secretaria-carga" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-header-flex">
+            <div>
+              <h2>Carga Masiva de Alumnos por Excel</h2>
+              <p class="muted">Descarga la plantilla enumerada (1 al 40) y completa Apellidos, Nombres y Celular (9 dígitos).</p>
+            </div>
+            <button id="btn-download-template" class="btn btn-outline">Descargar Plantilla Excel Enumerada</button>
+          </div>
+
+          <div class="filters-grid">
+            <div class="form-group">
+              <label>Sede</label>
+              <select id="bulk-sede" disabled></select>
+            </div>
+            <div class="form-group">
+              <label>Turno</label>
+              <select id="bulk-turno">
+                <option value="MAÑANA">MAÑANA</option>
+                <option value="TARDE">TARDE</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Grado / Ciclo destino</label>
+              <select id="bulk-grado"></select>
+            </div>
+            <div class="form-group">
+              <label>Archivo Excel (.xlsx / .csv)</label>
+              <input type="file" id="bulk-file-input" accept=".xlsx,.xls,.csv" />
+            </div>
+          </div>
+
+          <div id="bulk-validation-summary" class="alert hidden"></div>
+
+          <div id="bulk-preview-box" class="hidden">
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>N.°</th>
+                    <th>Apellidos</th>
+                    <th>Nombres</th>
+                    <th>Celular Apoderado</th>
+                    <th>Validación</th>
+                  </tr>
+                </thead>
+                <tbody id="bulk-preview-tbody"></tbody>
+              </table>
+            </div>
+            <div class="card-footer-actions">
+              <button id="btn-confirm-bulk" class="btn btn-primary" disabled>Importar Alumnos al Salón</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. VISTA DIRECTOR (ADMIN) Y COORDINADOR: RESUMEN Y DETALLE POR SALÓN -->
+      <section id="tab-admin-resumen" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-header-flex">
+            <div>
+              <h2 id="resumen-titulo">Reporte Consolidado por Sedes</h2>
+              <p id="resumen-subtitulo" class="muted">Supervisión general y detalle de alumnos que asistieron o faltaron por salón.</p>
+            </div>
+            <div class="header-actions">
+              <button id="btn-admin-export-excel" class="btn btn-outline">Respaldo Excel</button>
+              <button id="btn-admin-pdf" class="btn btn-outline">PDF Resumen</button>
+            </div>
+          </div>
+
+          <div class="filters-grid">
+            <div class="form-group">
+              <label>Sede</label>
+              <select id="admin-sede">
+                <option value="TODAS">Todas las sedes (Jauja, Huancayo, Acolla)</option>
+                <option value="jauja">Jauja</option>
+                <option value="huancayo">Huancayo</option>
+                <option value="acolla">Acolla</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Turno</label>
+              <select id="admin-turno">
+                <option value="TODOS">Mañana y Tarde</option>
+                <option value="MAÑANA">MAÑANA</option>
+                <option value="TARDE">TARDE</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Fecha</label>
+              <input type="date" id="admin-fecha" />
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span class="kpi-label">Registros del día</span>
+              <strong id="kpi-total" class="kpi-value">0</strong>
+            </div>
+            <div class="kpi-card kpi-green">
+              <span class="kpi-label">Presentes</span>
+              <strong id="kpi-presentes" class="kpi-value">0</strong>
+            </div>
+            <div class="kpi-card kpi-red">
+              <span class="kpi-label">Faltas</span>
+              <strong id="kpi-faltas" class="kpi-value">0</strong>
+            </div>
+            <div class="kpi-card kpi-amber">
+              <span class="kpi-label">Faltas Justificadas</span>
+              <strong id="kpi-justificadas" class="kpi-value">0</strong>
+              <button type="button" id="btn-admin-pdf-detallado" class="btn btn-sm btn-navy" style="margin-top:8px; width:100%;">
+                Ver PDF (Asistencia, Faltas y Justificadas)
+              </button>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Sede</th>
+                  <th>Turno</th>
+                  <th>Grado / Ciclo</th>
+                  <th>Tutor(es) Encargado(s)</th>
+                  <th>Presentes</th>
+                  <th>Faltas</th>
+                  <th>Justificadas</th>
+                  <th>Detalle de Alumnos</th>
+                </tr>
+              </thead>
+              <tbody id="admin-resumen-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. VISTA ADMIN Y COORDINADOR: GESTIÓN DE SALONES Y TUTORES (MÁX. 2 TUTORES POR SALÓN) -->
+      <section id="tab-admin-salones" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-header-flex">
+            <div>
+              <h2 id="salones-titulo">Asignación de Tutores y Creación de Salones</h2>
+              <p id="salones-subtitulo" class="muted">Cada salón puede tener 1 o como máximo 2 tutores encargados.</p>
+            </div>
+            <button id="btn-open-new-grado" class="btn btn-gold">+ Nuevo Salón / Sección</button>
+          </div>
+
+          <div class="filters-grid">
+            <div class="form-group">
+              <label>Filtrar Sede</label>
+              <select id="salones-filter-sede">
+                <option value="jauja">Jauja</option>
+                <option value="huancayo">Huancayo</option>
+                <option value="acolla">Acolla</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Filtrar Turno</label>
+              <select id="salones-filter-turno">
+                <option value="MAÑANA">MAÑANA</option>
+                <option value="TARDE">TARDE</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Nivel</th>
+                  <th>Grado / Ciclo</th>
+                  <th>Tutor Principal (1)</th>
+                  <th>Segundo Tutor (2 - Opcional)</th>
+                  <th>Guardar</th>
+                </tr>
+              </thead>
+              <tbody id="admin-salones-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. VISTA ADMIN: GESTIÓN DE PERSONAL (TUTORES, SECRETARÍAS Y COORDINADORES) -->
+      <section id="tab-admin-usuarios" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-header-flex">
+            <div>
+              <h2>Personal y Roles del Sistema</h2>
+              <p class="muted">Crea, activa/desactiva o elimina cuentas de Tutores, Secretarias y Coordinadores.</p>
+            </div>
+            <button id="btn-open-new-user" class="btn btn-gold">+ Crear Usuario</button>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Nombres y Apellidos</th>
+                  <th>Rol</th>
+                  <th>Sede Asignada</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="admin-usuarios-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: DETALLE DE ALUMNOS DEL SALÓN (PARA DIRECTOR Y COORDINADOR) -->
+  <div id="modal-salon-detalle" class="modal-backdrop hidden">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="detalle-salon-titulo">Detalle de Asistencia del Salón</h3>
+          <p id="detalle-salon-subtitulo" class="muted"></p>
+        </div>
+        <button type="button" class="modal-close" data-close="modal-salon-detalle">&times;</button>
+      </div>
+
+      <div class="quick-bar" style="margin-bottom: 12px;">
+        <div class="form-group" style="min-width: 210px;">
+          <select id="detalle-filtro-estado">
+            <option value="TODOS">Mostrar todos los alumnos</option>
+            <option value="presente">Solo Presentes (Asistieron)</option>
+            <option value="falta">Solo Faltas</option>
+            <option value="falta_justificada">Solo Faltas Justificadas</option>
+          </select>
+        </div>
+        <button type="button" id="btn-detalle-ver-pdf" class="btn btn-sm btn-navy">
+          Ver PDF (Asistencia, Faltas y Justificadas)
+        </button>
+      </div>
+
+      <div class="table-responsive" style="max-height: 55vh; overflow-y: auto;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th style="width: 45px;">N.°</th>
+              <th>Apellidos y Nombres</th>
+              <th>Cel. Apoderado</th>
+              <th>Estado</th>
+              <th>Detalle / Justificación</th>
+            </tr>
+          </thead>
+          <tbody id="detalle-salon-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="modal-actions" style="margin-top: 14px;">
+        <button type="button" class="btn btn-outline" data-close="modal-salon-detalle">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: VISOR INTEGRADO DE PDF (VER Y DESCARGAR) -->
+  <div id="modal-pdf-viewer" class="modal-backdrop hidden">
+    <div class="modal-box modal-xl">
+      <div class="modal-header">
+        <h3 id="pdf-viewer-title">Vista Previa de Reporte PDF</h3>
+        <button type="button" class="modal-close" data-close="modal-pdf-viewer">&times;</button>
+      </div>
+      <div class="pdf-frame-container">
+        <iframe id="pdf-viewer-iframe" title="Vista previa PDF"></iframe>
+      </div>
+      <div class="modal-actions" style="margin-top: 12px;">
+        <button type="button" class="btn btn-outline" data-close="modal-pdf-viewer">Cerrar</button>
+        <a id="btn-pdf-download-direct" href="#" download="Reporte_Asistencia.pdf" class="btn btn-primary">
+          Descargar Archivo PDF
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: RETIRAR ALUMNO DE LA LISTA -->
+  <div id="modal-retirar-alumno" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Retirar Alumno de la Lista</h3>
+        <button type="button" class="modal-close" data-close="modal-retirar-alumno">&times;</button>
+      </div>
+      <p id="retirar-alumno-nombre" style="font-weight: 700; color: var(--navy); margin-bottom: 8px;"></p>
+      <p class="muted" style="margin-bottom: 16px;">
+        Si el alumno se retiró de la academia, ya no aparecerá al llamar asistencia en este salón.
+      </p>
+      <input type="hidden" id="retirar-alumno-id" />
+      <div class="form-stack">
+        <button type="button" id="btn-confirmar-retiro-logico" class="btn btn-primary btn-full">
+          Confirmar Retiro (Quitar de la lista de asistencia)
+        </button>
+        <button type="button" id="btn-confirmar-eliminar-bd" class="btn btn-danger-outline btn-full">
+          Eliminar definitivamente de la base de datos
+        </button>
+        <button type="button" class="btn btn-outline btn-full" data-close="modal-retirar-alumno">
+          Cancelar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: INSTRUCCIONES DE INSTALACIÓN PWA -->
+  <div id="modal-install-help" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Instalar App en tu Dispositivo</h3>
+        <button type="button" class="modal-close" data-close="modal-install-help">&times;</button>
+      </div>
+      <div class="form-stack" style="font-size: 0.9rem;">
+        <p><strong>En Android / Chrome / Edge (PC o Celular):</strong></p>
+        <p class="muted">1. Si pruebas localmente con Live Server, abre <strong>http://localhost:5500</strong> (en lugar de 127.0.0.1).<br>
+        2. Pulsa el menú de los <strong>tres puntos (⋮)</strong> arriba a la derecha del navegador y elige <strong>"Instalar aplicación"</strong> o <strong>"Agregar a pantalla de inicio"</strong>.</p>
+        <p><strong>En iPhone / iPad (Safari):</strong></p>
+        <p class="muted">Pulsa el botón <strong>Compartir (cuadrado con flecha hacia arriba)</strong> y selecciona <strong>"Agregar a inicio"</strong>.</p>
+      </div>
+      <div class="modal-actions" style="margin-top: 14px;">
+        <button type="button" class="btn btn-primary" data-close="modal-install-help">Entendido</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: AGREGAR ALUMNO NUEVO -->
+  <div id="modal-add-student" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Agregar Alumno al Salón</h3>
+        <button type="button" class="modal-close" data-close="modal-add-student">&times;</button>
+      </div>
+      <p id="modal-student-context" class="badge badge-navy" style="margin-bottom: 12px;"></p>
+      <form id="form-add-student" class="form-stack">
+        <div class="form-group">
+          <label for="st-nombres">Nombres del alumno *</label>
+          <input type="text" id="st-nombres" placeholder="Ej. Juan Carlos" required />
+        </div>
+        <div class="form-group">
+          <label for="st-apellidos">Apellidos del alumno *</label>
+          <input type="text" id="st-apellidos" placeholder="Ej. Pérez Quispe" required />
+        </div>
+        <div class="form-group">
+          <label for="st-celular">Celular del apoderado (9 dígitos) *</label>
+          <input type="tel" id="st-celular" maxlength="9" placeholder="Ej. 964123456" required />
+          <small class="muted">Obligatorio para que Secretaría pueda contactar al apoderado.</small>
+        </div>
+        <div id="st-form-error" class="alert alert-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" data-close="modal-add-student">Cancelar</button>
+          <button type="submit" id="btn-submit-student" class="btn btn-primary" disabled>Guardar Alumno</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: JUSTIFICAR FALTA (EXCLUSIVO SECRETARÍA) -->
+  <div id="modal-justify" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Justificar Inasistencia</h3>
+        <button type="button" class="modal-close" data-close="modal-justify">&times;</button>
+      </div>
+      <p id="justify-student-name" style="font-weight: 700; margin-bottom: 4px;"></p>
+      <p id="justify-secretaria-info" class="muted" style="margin-bottom: 10px;"></p>
+      <form id="form-justify" class="form-stack">
+        <input type="hidden" id="justify-asistencia-id" />
+        <div class="form-group">
+          <label for="justify-motivo">Motivo de la justificación *</label>
+          <textarea id="justify-motivo" rows="3" placeholder="Ej. Apoderado llamó indicando descanso médico..." required></textarea>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" data-close="modal-justify">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Confirmar Falta Justificada</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: NUEVO SALÓN / SECCIÓN -->
+  <div id="modal-new-grado" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Crear Nuevo Salón / Sección</h3>
+        <button type="button" class="modal-close" data-close="modal-new-grado">&times;</button>
+      </div>
+      <form id="form-new-grado" class="form-stack">
+        <div class="form-group">
+          <label>Sede</label>
+          <select id="ng-sede" required>
+            <option value="jauja">Jauja</option>
+            <option value="huancayo">Huancayo</option>
+            <option value="acolla">Acolla</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Turno</label>
+          <select id="ng-turno" required>
+            <option value="MAÑANA">MAÑANA</option>
+            <option value="TARDE">TARDE</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Nivel</label>
+          <select id="ng-nivel" required>
+            <option value="Inicial">Inicial</option>
+            <option value="Primaria">Primaria</option>
+            <option value="Secundaria">Secundaria</option>
+            <option value="Preuniversitario">Preuniversitario</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Nombre del Salón / Ciclo</label>
+          <input type="text" id="ng-nombre" placeholder="Ej. Ciclo 0 - Sección B" required />
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" data-close="modal-new-grado">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Crear Salón</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CREAR USUARIO (TUTOR, SECRETARÍA, COORDINADOR) -->
+  <div id="modal-new-user" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Registrar Personal</h3>
+        <button type="button" class="modal-close" data-close="modal-new-user">&times;</button>
+      </div>
+      <form id="form-new-user" class="form-stack">
+        <div class="form-group">
+          <label>Nombres *</label>
+          <input type="text" id="nu-nombres" required />
+        </div>
+        <div class="form-group">
+          <label>Apellidos *</label>
+          <input type="text" id="nu-apellidos" required />
+        </div>
+        <div class="form-group">
+          <label>Rol *</label>
+          <select id="nu-rol" required>
+            <option value="tutor">Tutor de Salón</option>
+            <option value="secretaria">Secretaría de Sede</option>
+            <option value="coordinador">Coordinador de Sede</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Sede asignada *</label>
+          <select id="nu-sede" required>
+            <option value="jauja">Jauja</option>
+            <option value="huancayo">Huancayo</option>
+            <option value="acolla">Acolla</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Correo de acceso *</label>
+          <input type="email" id="nu-email" placeholder="coordinador.jauja@academiarockefeller.com" required />
+        </div>
+        <div class="form-group">
+          <label>Contraseña (mínimo 6 caracteres) *</label>
+          <input type="password" id="nu-password" minlength="6" required />
+        </div>
+        <div id="nu-error" class="alert alert-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" data-close="modal-new-user">Cancelar</button>
+          <button type="submit" id="btn-submit-user" class="btn btn-primary">Crear Cuenta</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
