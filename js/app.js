@@ -1462,6 +1462,100 @@ $('form-new-user').addEventListener('submit', async (e) => {
   await initVistaAdminUsuarios();
 });
 
+// ============================================================================
+// 8. CIERRE DE CICLO ACADÉMICO (RESPALDO EXCEL + REINICIO CONTROLADO)
+// ============================================================================
+$('btn-ciclo-respaldo')?.addEventListener('click', async () => {
+  if (!verificarConexionOnline()) return;
+  if (currentProfile?.rol !== 'admin') return;
+
+  const btnRespaldo = $('btn-ciclo-respaldo');
+  const btnCerrar = $('btn-ciclo-cerrar');
+  btnRespaldo.disabled = true;
+  btnRespaldo.textContent = 'Generando Excel de respaldo...';
+
+  try {
+    const [{ data: alumnos, error: errAl }, { data: asistencias, error: errAs }] = await Promise.all([
+      supabase
+        .from('alumnos')
+        .select('sede_id, turno, nombres, apellidos, celular_apoderado, activo, grados(nombre)'),
+      supabase
+        .from('asistencias')
+        .select('fecha, sede_id, turno, estado, motivo_justificacion, alumnos(apellidos, nombres), grados(nombre), justificador:perfiles!justificado_por(nombres, apellidos)')
+    ]);
+
+    if (errAl) throw errAl;
+    if (errAs) throw errAs;
+
+    const wb = XLSX.utils.book_new();
+    const wsAl = XLSX.utils.json_to_sheet((alumnos || []).map(a => ({
+      Sede: SEDES_NOMBRES[a.sede_id] || a.sede_id,
+      Turno: a.turno,
+      Salon: a.grados?.nombre || '',
+      Apellidos: a.apellidos,
+      Nombres: a.nombres,
+      Celular_Apoderado: a.celular_apoderado,
+      Estado_Alumno: a.activo ? 'Activo' : 'Retirado'
+    })));
+
+    const wsAs = XLSX.utils.json_to_sheet((asistencias || []).map(x => ({
+      Fecha: x.fecha,
+      Sede: SEDES_NOMBRES[x.sede_id] || x.sede_id,
+      Turno: x.turno,
+      Salon: x.grados?.nombre || '',
+      Alumno: `${x.alumnos?.apellidos || ''}, ${x.alumnos?.nombres || ''}`,
+      Estado: x.estado,
+      Motivo: x.motivo_justificacion || '',
+      Justificado_Por: x.justificador ? `${x.justificador.nombres} ${x.justificador.apellidos}` : ''
+    })));
+
+    XLSX.utils.book_append_sheet(wb, wsAl, 'Alumnos');
+    XLSX.utils.book_append_sheet(wb, wsAs, 'Asistencias');
+    XLSX.writeFile(wb, `Cierre_Ciclo_Rockefeller_${fechaHoyPeru()}.xlsx`);
+
+    showToast('Respaldo descargado ✓ Ya puedes cerrar el ciclo.');
+
+    btnCerrar.disabled = false;
+    btnCerrar.style.opacity = '1';
+    btnCerrar.style.cursor = 'pointer';
+  } catch (error) {
+    alert('Error al generar respaldo: ' + error.message);
+  } finally {
+    btnRespaldo.disabled = false;
+    btnRespaldo.textContent = '1. Descargar Respaldo Excel (3 Sedes)';
+  }
+});
+
+$('btn-ciclo-cerrar')?.addEventListener('click', async () => {
+  if (!verificarConexionOnline()) return;
+  if (currentProfile?.rol !== 'admin') return;
+
+  const confirmacion = prompt(
+    'ATENCIÓN: Se eliminarán todos los salones, alumnos y asistencias de las 3 sedes (el personal se mantiene intacto).\n\nEscribe CERRAR en mayúsculas para confirmar:'
+  );
+
+  if (confirmacion !== 'CERRAR') {
+    showToast('Cierre de ciclo cancelado.');
+    return;
+  }
+
+  const btnCerrar = $('btn-ciclo-cerrar');
+  btnCerrar.disabled = true;
+  btnCerrar.textContent = 'Cerrando ciclo...';
+
+  const { data, error } = await supabase.rpc('cerrar_y_reiniciar_ciclo');
+
+  if (error) {
+    alert('Error al cerrar ciclo: ' + error.message);
+    btnCerrar.disabled = false;
+    btnCerrar.textContent = '2. Cerrar Ciclo y Limpiar Datos';
+    return;
+  }
+
+  alert(data);
+  location.reload();
+});
+
 // CIERRE DE MODALES Y SERVICE WORKER
 document.querySelectorAll('[data-close]').forEach(btn => {
   btn.addEventListener('click', () => $(btn.dataset.close).classList.add('hidden'));
