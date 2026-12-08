@@ -406,7 +406,10 @@ function renderTablaTutor() {
   const tbody = $('tutor-students-tbody');
 
   if (tutorAlumnos.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">Aún no hay alumnos activos en este grado. Usa el botón "+ Agregar alumno".</td></tr>';
+    tbody.innerHTML = '<td>
+          <strong>${escapeHtml(al.apellidos)}</strong>, ${escapeHtml(al.nombres)}
+          <div class="muted" style="font-size:0.78rem;">DNI: ${escapeHtml(al.dni || 'Sin DNI')}</div>
+        </td>';
     $('tutor-quick-bar').classList.add('hidden');
     $('btn-save-attendance').disabled = true;
     $('btn-tutor-pdf').disabled = true;
