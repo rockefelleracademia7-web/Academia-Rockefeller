@@ -717,3 +717,20 @@ select:disabled {
   color: var(--navy);
   background: var(--gold-light);
 }
+
+/* Forzar scroll en cualquier modal (incluyendo el de editar alumno en Admin) */
+.modal-backdrop,
+[id*="modal" i],
+[id*="Modal"] {
+  overflow-y: auto !important;
+}
+
+.modal-box,
+.modal-backdrop > div,
+[id*="modal" i] > div,
+[id*="Modal"] > div {
+  max-height: 90vh !important;
+  max-height: 90dvh !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+}
