@@ -599,40 +599,57 @@ $('btn-open-add-student').addEventListener('click', () => {
 });
 
 function validarCamposAlumnoNuevo() {
+  const dni = $('st-dni').value.trim();
   const nombres = $('st-nombres').value.trim();
   const apellidos = $('st-apellidos').value.trim();
   const celular = $('st-celular').value.trim();
-  const valido = nombres.length >= 2 && apellidos.length >= 2 && /^9[0-9]{8}$/.test(celular);
+  const valido =
+    /^[0-9]{8}$/.test(dni) &&
+    nombres.length >= 2 &&
+    apellidos.length >= 2 &&
+    /^9[0-9]{8}$/.test(celular);
+
+
   $('btn-submit-student').disabled = !valido;
   return valido;
 }
 
-['st-nombres', 'st-apellidos', 'st-celular'].forEach(id => {
-  $(id).addEventListener('input', validarCamposAlumnoNuevo);
+
+['st-dni', 'st-nombres', 'st-apellidos', 'st-celular'].forEach(id => {
+  $(id)?.addEventListener('input', validarCamposAlumnoNuevo);
 });
+
 
 $('form-add-student').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!validarCamposAlumnoNuevo()) return;
 
+
   const btn = $('btn-submit-student');
   btn.disabled = true;
+
 
   const { error } = await supabase.from('alumnos').insert({
     sede_id: currentProfile.sede_id,
     turno: $('tutor-turno').value,
     grado_id: $('tutor-grado').value,
+    dni: $('st-dni').value.trim(),
     nombres: $('st-nombres').value.trim(),
     apellidos: $('st-apellidos').value.trim(),
     celular_apoderado: $('st-celular').value.trim()
   });
 
+
   if (error) {
-    $('st-form-error').textContent = 'Verifica que nombres, apellidos y celular de 9 dígitos estén completos.';
+    // El código 23505 en PostgreSQL significa clave única duplicada (DNI repetido)
+    $('st-form-error').textContent = error.code === '23505'
+      ? 'Ya existe un estudiante registrado con ese número de DNI.'
+      : 'Verifica que DNI (8 dígitos), nombres, apellidos y celular estén completos.';
     $('st-form-error').classList.remove('hidden');
     btn.disabled = false;
     return;
   }
+
 
   $('modal-add-student').classList.add('hidden');
   showToast('Alumno agregado al salón ✓');
