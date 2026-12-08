@@ -834,15 +834,15 @@ async function cargarGradosBulk() {
 }
 
 $('bulk-turno').addEventListener('change', cargarGradosBulk);
-
 $('btn-download-template').addEventListener('click', () => {
   const wb = XLSX.utils.book_new();
   const filasPlantilla = [
-    { 'N°': 1, Apellidos: 'Rojas Mendoza', Nombres: 'María Elena', Celular_Apoderado: '964112233' }
+    { 'N°': 1, DNI: '74890597', Apellidos: 'Rojas Mendoza', Nombres: 'María Elena', Celular_Apoderado: '964112233' }
   ];
   for (let i = 2; i <= 40; i++) {
     filasPlantilla.push({
       'N°': i,
+      DNI: '',
       Apellidos: '',
       Nombres: '',
       Celular_Apoderado: ''
@@ -851,6 +851,7 @@ $('btn-download-template').addEventListener('click', () => {
   const ws = XLSX.utils.json_to_sheet(filasPlantilla);
   ws['!cols'] = [
     { wch: 6 },
+    { wch: 14 },
     { wch: 26 },
     { wch: 24 },
     { wch: 20 }
@@ -859,9 +860,11 @@ $('btn-download-template').addEventListener('click', () => {
   XLSX.writeFile(wb, 'Plantilla_Alumnos_Enumerada_Rockefeller.xlsx');
 });
 
+
 $('bulk-file-input').addEventListener('change', (e) => {
   const file = e.target.files[0];
   if (!file) return;
+
 
   const reader = new FileReader();
   reader.onload = (evt) => {
@@ -869,39 +872,56 @@ $('bulk-file-input').addEventListener('change', (e) => {
     const sheet = wb.Sheets[wb.SheetNames[0]];
     const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
 
+
     let errores = 0;
     bulkFilasValidas = [];
+    const dnisVistosEnExcel = new Set();
     const htmlRowsList = [];
+
 
     rows.forEach((row, idx) => {
       const numero = row['N°'] || row['N'] || row['Numero'] || (idx + 1);
+      const dni = String(row.DNI || row.dni || '').replace(/\D/g, '');
       const apellidos = String(row.Apellidos || row.apellidos || '').trim();
       const nombres = String(row.Nombres || row.nombres || '').trim();
       const celular = String(row.Celular_Apoderado || row.celular_apoderado || row.Celular || '').replace(/\D/g, '');
 
-      // Si la fila pre-enumerada está vacía (ej. filas 15 a 40), la omitimos sin marcar error
-      if (!apellidos && !nombres && !celular) {
+
+      // Omitir filas vacías de la plantilla
+      if (!dni && !apellidos && !nombres && !celular) {
         return;
       }
 
+
       const problemas = [];
+      if (!/^[0-9]{8}$/.test(dni)) {
+        problemas.push('DNI inválido (debe tener 8 dígitos)');
+      } else if (dnisVistosEnExcel.has(dni)) {
+        problemas.push('DNI duplicado dentro del mismo Excel');
+      }
+
+
       if (apellidos.length < 2) problemas.push('Falta Apellidos');
       if (nombres.length < 2) problemas.push('Falta Nombres');
       if (!/^9[0-9]{8}$/.test(celular)) problemas.push('Celular inválido (9 dígitos empezando con 9)');
+
 
       if (problemas.length > 0) {
         errores++;
         htmlRowsList.push(`<tr class="row-invalid">
           <td>${escapeHtml(String(numero))}</td>
+          <td>${escapeHtml(dni)}</td>
           <td>${escapeHtml(apellidos)}</td>
           <td>${escapeHtml(nombres)}</td>
           <td>${escapeHtml(celular)}</td>
           <td><span class="badge badge-red">${problemas.join(' • ')}</span></td>
         </tr>`);
       } else {
-        bulkFilasValidas.push({ nombres, apellidos, celular_apoderado: celular });
+        dnisVistosEnExcel.add(dni);
+        bulkFilasValidas.push({ dni, nombres, apellidos, celular_apoderado: celular });
         htmlRowsList.push(`<tr>
           <td>${escapeHtml(String(numero))}</td>
+          <td><strong>${escapeHtml(dni)}</strong></td>
           <td>${escapeHtml(apellidos)}</td>
           <td>${escapeHtml(nombres)}</td>
           <td>${escapeHtml(celular)}</td>
@@ -910,11 +930,14 @@ $('bulk-file-input').addEventListener('change', (e) => {
       }
     });
 
+
     $('bulk-preview-tbody').innerHTML = htmlRowsList.join('');
     $('bulk-preview-box').classList.remove('hidden');
 
+
     const summary = $('bulk-validation-summary');
     summary.classList.remove('hidden', 'alert-error', 'alert-success');
+
 
     if (bulkFilasValidas.length === 0 && errores === 0) {
       summary.classList.add('alert-error');
@@ -922,7 +945,7 @@ $('bulk-file-input').addEventListener('change', (e) => {
       $('btn-confirm-bulk').disabled = true;
     } else if (errores > 0) {
       summary.classList.add('alert-error');
-      summary.textContent = `Se encontraron ${errores} fila(s) incompletas. Corrige el Excel y vuelve a subirlo.`;
+      summary.textContent = `Se encontraron ${errores} fila(s) con error. Corrige el Excel y vuelve a subirlo.`;
       $('btn-confirm-bulk').disabled = true;
     } else {
       summary.classList.add('alert-success');
@@ -933,34 +956,43 @@ $('bulk-file-input').addEventListener('change', (e) => {
   reader.readAsBinaryString(file);
 });
 
+
 $('btn-confirm-bulk').addEventListener('click', async () => {
   const btn = $('btn-confirm-bulk');
   btn.disabled = true;
   btn.textContent = 'Importando...';
 
+
   const payload = bulkFilasValidas.map(al => ({
     sede_id: currentProfile.sede_id,
     turno: $('bulk-turno').value,
     grado_id: $('bulk-grado').value,
+    dni: al.dni,
     nombres: al.nombres,
     apellidos: al.apellidos,
     celular_apoderado: al.celular_apoderado
   }));
 
+
   const { error } = await supabase.from('alumnos').insert(payload);
+
 
   btn.textContent = 'Importar Alumnos al Salón';
   if (error) {
-    alert('Error al importar: ' + error.message);
+    alert(error.code === '23505'
+      ? 'Error: Uno o más alumnos del Excel tienen un DNI que ya está registrado en la base de datos.'
+      : 'Error al importar: ' + error.message);
     btn.disabled = false;
     return;
   }
+
 
   showToast(`${payload.length} alumnos importados correctamente ✓`);
   $('bulk-file-input').value = '';
   $('bulk-preview-box').classList.add('hidden');
   $('bulk-validation-summary').classList.add('hidden');
 });
+
 
 // ============================================================================
 // 5. VISTA DIRECTOR (ADMIN) Y COORDINADOR: CONSOLIDADO + DETALLE POR ALUMNO
