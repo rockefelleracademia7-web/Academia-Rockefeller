@@ -589,7 +589,19 @@
       </div>
       <p id="modal-student-context" class="badge badge-navy" style="margin-bottom: 12px;"></p>
       <form id="form-add-student" class="form-stack">
-        <div class="form-group">
+           <div class="form-group">
+              <label for="st-dni">DNI del Estudiante (8 dígitos) *</label>
+                    <input 
+                        type="text" 
+                          id="st-dni" 
+                          maxlength="8" 
+                          inputmode="numeric" 
+                          pattern="[0-9]{8}" 
+                          placeholder="Ej. 74890597" 
+                          required 
+                        />
+                      </div>
+        
           <label for="st-nombres">Nombres del alumno *</label>
           <input type="text" id="st-nombres" placeholder="Ej. Juan Carlos" required />
         </div>
