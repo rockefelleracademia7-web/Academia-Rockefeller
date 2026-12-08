@@ -44,7 +44,15 @@
         </div>
         <div class="form-group">
           <label for="login-password">Contraseña</label>
-          <input type="password" id="login-password" placeholder="••••••••" required />
+          <div class="password-wrapper">
+            <input type="password" id="login-password" placeholder="••••••••" required />
+            <button type="button" class="btn-eye-toggle" data-toggle-pass="login-password" title="Mostrar contraseña por 3 segundos" aria-label="Mostrar contraseña">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
         </div>
         <div id="login-error" class="alert alert-error hidden"></div>
         <button type="submit" id="btn-login" class="btn btn-primary btn-full">Ingresar al Sistema</button>
@@ -90,7 +98,7 @@
           <div class="card-header-flex">
             <div>
               <h2>Llamado de Asistencia en Salón</h2>
-              <p class="muted">Marca Presente o Falta y guarda al terminar. Solo Secretaría puede justificar faltas.</p>
+              <p class="muted">Marca Presente o Falta y guarda al terminar. En la fecha de hoy puedes corregir y volver a guardar las veces necesarias; solo Secretaría puede justificar faltas.</p>
             </div>
             <div class="header-actions">
               <button id="btn-open-add-student" class="btn btn-gold" disabled>+ Agregar alumno</button>
@@ -124,6 +132,10 @@
             <span><strong>Total alumnos activos:</strong> <span id="tutor-total-count">0</span></span>
           </div>
 
+          <div id="tutor-date-lock-banner" class="alert alert-warning hidden">
+            Estás visualizando una fecha pasada. Por seguridad, solo puedes editar y guardar la asistencia del día de hoy.
+          </div>
+
           <div id="tutor-quick-bar" class="quick-bar hidden">
             <button type="button" id="btn-mark-all-present" class="btn btn-sm btn-outline">Marcar todos Presente</button>
             <div class="counters">
@@ -141,9 +153,9 @@
               <thead>
                 <tr>
                   <th style="width: 50px; text-align:center;">N.°</th>
-                  <th>Apellidos y Nombres</th>
+                  <th>DNI / Apellidos y Nombres</th>
                   <th style="width: 240px; text-align: center;">Estado de Asistencia</th>
-                  <th style="width: 110px; text-align: center;">Retiro</th>
+                  <th style="width: 170px; text-align: center;">Acciones</th>
                 </tr>
               </thead>
               <tbody id="tutor-students-tbody">
@@ -208,9 +220,9 @@
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Alumno</th>
+                  <th>DNI / Alumno</th>
                   <th>Grado / Turno</th>
-                  <th>Celular Apoderado</th>
+                  <th>Apoderado / Celular</th>
                   <th>Estado y Justificación</th>
                   <th>Aviso WhatsApp</th>
                   <th>Acciones</th>
@@ -224,13 +236,72 @@
         </div>
       </section>
 
-      <!-- 3. VISTA SECRETARÍA: CARGA MASIVA EXCEL E INDIVIDUAL -->
+      <!-- 3. VISTA GESTIÓN DE ALUMNOS (INDIVIDUAL, EDICIÓN Y CAMBIO DE SALÓN) -->
+      <section id="tab-gestion-alumnos" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-header-flex">
+            <div>
+              <h2>Gestión de Alumnos (Registro Individual y Cambio de Salón)</h2>
+              <p class="muted">Registra estudiantes uno por uno con DNI único, corrige datos o cámbialos de salón/turno conservando su historial.</p>
+            </div>
+            <button type="button" id="btn-gestion-new-student" class="btn btn-gold">+ Registrar Alumno Individual</button>
+          </div>
+
+          <div class="filters-grid">
+            <div class="form-group">
+              <label for="gest-sede">Sede</label>
+              <select id="gest-sede">
+                <option value="jauja">Jauja</option>
+                <option value="huancayo">Huancayo</option>
+                <option value="acolla">Acolla</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="gest-turno">Turno</label>
+              <select id="gest-turno">
+                <option value="TODOS">Todos los turnos</option>
+                <option value="MAÑANA">MAÑANA</option>
+                <option value="TARDE">TARDE</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="gest-grado">Grado / Ciclo</label>
+              <select id="gest-grado">
+                <option value="TODOS">Todos los grados</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="gest-buscar">Buscar por DNI, Apellidos o Nombres</label>
+              <input type="text" id="gest-buscar" placeholder="Ej. 74890597 o Rojas..." />
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>DNI</th>
+                  <th>Apellidos y Nombres</th>
+                  <th>Grado / Turno</th>
+                  <th>Apoderado y Celular</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="gest-alumnos-tbody">
+                <tr><td colspan="5" class="empty-cell">Cargando alumnos...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. VISTA SECRETARÍA: CARGA MASIVA EXCEL E INDIVIDUAL -->
       <section id="tab-secretaria-carga" class="tab-panel hidden">
         <div class="card">
           <div class="card-header-flex">
             <div>
               <h2>Carga Masiva de Alumnos por Excel</h2>
-              <p class="muted">Descarga la plantilla enumerada (1 al 40) y completa Apellidos, Nombres y Celular (9 dígitos).</p>
+              <p class="muted">Descarga la plantilla enumerada (1 al 40) y completa DNI (8 dígitos únicos), Apellidos, Nombres, Apoderado y Celular (9 dígitos).</p>
             </div>
             <button id="btn-download-template" class="btn btn-outline">Descargar Plantilla Excel Enumerada</button>
           </div>
@@ -252,7 +323,7 @@
               <select id="bulk-grado"></select>
             </div>
             <div class="form-group">
-              <label>Archivo Excel (.xlsx / .csv)</label>
+              <label>Archivo Excel (.xlsx / .xls / .csv)</label>
               <input type="file" id="bulk-file-input" accept=".xlsx,.xls,.csv" />
             </div>
           </div>
@@ -262,15 +333,17 @@
           <div id="bulk-preview-box" class="hidden">
             <div class="table-responsive">
               <table class="data-table">
+                <thead>
                   <tr>
-    <th>N°</th>
-    <th>DNI</th>
-    <th>Apellidos</th>
-    <th>Nombres</th>
-    <th>Celular</th>
-    <th>Estado</th>
-  </tr>
-</thead>
+                    <th>N°</th>
+                    <th>DNI</th>
+                    <th>Apellidos</th>
+                    <th>Nombres</th>
+                    <th>Apoderado</th>
+                    <th>Celular</th>
+                    <th>Estado</th>
+                  </tr>
+                </thead>
                 <tbody id="bulk-preview-tbody"></tbody>
               </table>
             </div>
@@ -281,7 +354,7 @@
         </div>
       </section>
 
-      <!-- 4. VISTA DIRECTOR (ADMIN) Y COORDINADOR: RESUMEN Y DETALLE POR SALÓN -->
+      <!-- 5. VISTA DIRECTOR (ADMIN) Y COORDINADOR: RESUMEN Y DETALLE POR SALÓN -->
       <section id="tab-admin-resumen" class="tab-panel hidden">
         <div class="card">
           <div class="card-header-flex">
@@ -361,7 +434,7 @@
         </div>
       </section>
 
-      <!-- 5. VISTA ADMIN Y COORDINADOR: GESTIÓN DE SALONES Y TUTORES (MÁX. 2 TUTORES POR SALÓN) -->
+      <!-- 6. VISTA ADMIN Y COORDINADOR: GESTIÓN DE SALONES Y TUTORES (MÁX. 2 TUTORES POR SALÓN) -->
       <section id="tab-admin-salones" class="tab-panel hidden">
         <div class="card">
           <div class="card-header-flex">
@@ -407,13 +480,13 @@
         </div>
       </section>
 
-      <!-- 6. VISTA ADMIN: GESTIÓN DE PERSONAL (TUTORES, SECRETARÍAS Y COORDINADORES) -->
+      <!-- 7. VISTA ADMIN: GESTIÓN DE PERSONAL Y CIERRE DE CICLO -->
       <section id="tab-admin-usuarios" class="tab-panel hidden">
         <div class="card">
           <div class="card-header-flex">
             <div>
-              <h2>Personal y Roles del Sistema</h2>
-              <p class="muted">Crea, activa/desactiva o elimina cuentas de Tutores, Secretarias y Coordinadores.</p>
+              <h2>Personal, Roles y Contraseñas del Sistema</h2>
+              <p class="muted">Crea cuentas, edita datos/roles/contraseñas, activa/desactiva o elimina cuentas de Tutores, Secretarias y Coordinadores.</p>
             </div>
             <button id="btn-open-new-user" class="btn btn-gold">+ Crear Usuario</button>
           </div>
@@ -432,24 +505,25 @@
               <tbody id="admin-usuarios-tbody"></tbody>
             </table>
           </div>
+
+          <div style="border: 1px solid #f59e0b; background: #fffbeb; padding: 1.25rem; border-radius: 12px; margin-top: 2rem;">
+            <h3 style="margin: 0 0 0.4rem 0; color: #92400e;">Fin de Ciclo Académico</h3>
+            <p style="font-size: 0.9rem; color: #78350f; margin-bottom: 1rem;">
+              Al terminar el ciclo (ej. Verano), descarga primero el respaldo completo en Excel de las 3 sedes.
+              Una vez descargado, se habilitará el botón para limpiar salones, alumnos y asistencias (las cuentas del personal se conservan).
+            </p>
+
+            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+              <button type="button" id="btn-ciclo-respaldo" class="btn btn-primary">
+                1. Descargar Respaldo Excel (3 Sedes)
+              </button>
+
+              <button type="button" id="btn-ciclo-cerrar" class="btn btn-danger-outline" disabled style="opacity: 0.5; cursor: not-allowed;">
+                2. Cerrar Ciclo y Limpiar Datos
+              </button>
+            </div>
+          </div>
         </div>
-        <div style="border: 1px solid #f59e0b; background: #fffbeb; padding: 1.25rem; border-radius: 12px; margin-top: 2rem;">
-  <h3 style="margin: 0 0 0.4rem 0; color: #92400e;">Fin de Ciclo Académico</h3>
-  <p style="font-size: 0.9rem; color: #78350f; margin-bottom: 1rem;">
-    Al terminar el ciclo (ej. Verano), descarga primero el respaldo completo en Excel de las 3 sedes. 
-    Una vez descargado, se habilitará el botón para limpiar salones, alumnos y asistencias (las cuentas del personal se conservan).
-  </p>
-
-  <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-    <button type="button" id="btn-ciclo-respaldo" class="btn btn-primary">
-      1. Descargar Respaldo Excel (3 Sedes)
-    </button>
-
-    <button type="button" id="btn-ciclo-cerrar" class="btn btn-danger-outline" disabled style="opacity: 0.5; cursor: not-allowed;">
-      2. Cerrar Ciclo y Limpiar Datos
-    </button>
-  </div>
-</div>
       </section>
     </main>
   </div>
@@ -484,6 +558,7 @@
           <thead>
             <tr>
               <th style="width: 45px;">N.°</th>
+              <th>DNI</th>
               <th>Apellidos y Nombres</th>
               <th>Cel. Apoderado</th>
               <th>Estado</th>
@@ -586,46 +661,125 @@
       <div class="modal-header">
         <h3>Agregar Alumno al Salón</h3>
         <button type="button" class="modal-close" data-close="modal-add-student">&times;</button>
-</div>
-<p id="modal-student-context" class="badge badge-navy" style="margin-bottom: 12px;"></p>
+      </div>
+      <p id="modal-student-context" class="badge badge-navy" style="margin-bottom: 12px;"></p>
 
-<form id="form-add-student" class="form-stack">
-  <div class="form-group">
-    <label for="st-dni">DNI del Estudiante (8 dígitos) *</label>
-    <input
-      type="text"
-      id="st-dni"
-      maxlength="8"
-      inputmode="numeric"
-      pattern="[0-9]{8}"
-      placeholder="Ej. 74890597"
-      required
-    />
-  </div>
+      <form id="form-add-student" class="form-stack">
+        <div id="st-ubicacion-extra" class="filters-grid hidden" style="margin-bottom: 4px;">
+          <div class="form-group">
+            <label for="st-sede-select">Sede *</label>
+            <select id="st-sede-select">
+              <option value="jauja">Jauja</option>
+              <option value="huancayo">Huancayo</option>
+              <option value="acolla">Acolla</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="st-turno-select">Turno *</label>
+            <select id="st-turno-select">
+              <option value="MAÑANA">MAÑANA</option>
+              <option value="TARDE">TARDE</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="st-grado-select">Grado / Ciclo *</label>
+            <select id="st-grado-select"></select>
+          </div>
+        </div>
 
-  <div class="form-group">
-    <label for="st-nombres">Nombres del alumno *</label>
-    <input
-      type="text"
-      id="st-nombres"
-      placeholder="Ej. Juan Carlos"
-      required
-    />
-  </div>
-</form>
+        <div class="form-group">
+          <label for="st-dni">DNI del Estudiante (8 dígitos únicos) *</label>
+          <input
+            type="text"
+            id="st-dni"
+            maxlength="8"
+            inputmode="numeric"
+            pattern="[0-9]{8}"
+            placeholder="Ej. 74890597"
+            required
+          />
+        </div>
         <div class="form-group">
           <label for="st-apellidos">Apellidos del alumno *</label>
           <input type="text" id="st-apellidos" placeholder="Ej. Pérez Quispe" required />
         </div>
         <div class="form-group">
+          <label for="st-nombres">Nombres del alumno *</label>
+          <input type="text" id="st-nombres" placeholder="Ej. Juan Carlos" required />
+        </div>
+        <div class="form-group">
+          <label for="st-apoderado">Nombre completo del apoderado *</label>
+          <input type="text" id="st-apoderado" placeholder="Ej. Carlos Pérez Huamán" required />
+        </div>
+        <div class="form-group">
           <label for="st-celular">Celular del apoderado (9 dígitos) *</label>
-          <input type="tel" id="st-celular" maxlength="9" placeholder="Ej. 964123456" required />
+          <input type="tel" id="st-celular" maxlength="9" inputmode="numeric" placeholder="Ej. 964123456" required />
           <small class="muted">Obligatorio para que Secretaría pueda contactar al apoderado.</small>
         </div>
         <div id="st-form-error" class="alert alert-error hidden"></div>
         <div class="modal-actions">
           <button type="button" class="btn btn-outline" data-close="modal-add-student">Cancelar</button>
           <button type="submit" id="btn-submit-student" class="btn btn-primary" disabled>Guardar Alumno</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDITAR ALUMNO (DATOS O CAMBIO DE SALÓN / TURNO) -->
+  <div id="modal-edit-student" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Editar Alumno / Cambiar de Salón</h3>
+        <button type="button" class="modal-close" data-close="modal-edit-student">&times;</button>
+      </div>
+      <form id="form-edit-student" class="form-stack">
+        <input type="hidden" id="edit-st-id" />
+        <div class="filters-grid" style="margin-bottom: 4px;">
+          <div class="form-group">
+            <label for="edit-st-sede">Sede *</label>
+            <select id="edit-st-sede">
+              <option value="jauja">Jauja</option>
+              <option value="huancayo">Huancayo</option>
+              <option value="acolla">Acolla</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="edit-st-turno">Turno *</label>
+            <select id="edit-st-turno">
+              <option value="MAÑANA">MAÑANA</option>
+              <option value="TARDE">TARDE</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="edit-st-grado">Grado / Ciclo *</label>
+            <select id="edit-st-grado" required></select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="edit-st-dni">DNI del Estudiante (8 dígitos) *</label>
+          <input type="text" id="edit-st-dni" maxlength="8" inputmode="numeric" required />
+        </div>
+        <div class="form-group">
+          <label for="edit-st-apellidos">Apellidos *</label>
+          <input type="text" id="edit-st-apellidos" required />
+        </div>
+        <div class="form-group">
+          <label for="edit-st-nombres">Nombres *</label>
+          <input type="text" id="edit-st-nombres" required />
+        </div>
+        <div class="form-group">
+          <label for="edit-st-apoderado">Nombre del apoderado *</label>
+          <input type="text" id="edit-st-apoderado" required />
+        </div>
+        <div class="form-group">
+          <label for="edit-st-celular">Celular del apoderado (9 dígitos) *</label>
+          <input type="tel" id="edit-st-celular" maxlength="9" inputmode="numeric" required />
+        </div>
+        <div id="edit-st-error" class="alert alert-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" data-close="modal-edit-student">Cancelar</button>
+          <button type="submit" id="btn-save-edit-student" class="btn btn-primary">Guardar Cambios</button>
         </div>
       </form>
     </div>
@@ -736,12 +890,75 @@
         </div>
         <div class="form-group">
           <label>Contraseña (mínimo 6 caracteres) *</label>
-          <input type="password" id="nu-password" minlength="6" required />
+          <div class="password-wrapper">
+            <input type="password" id="nu-password" minlength="6" required />
+            <button type="button" class="btn-eye-toggle" data-toggle-pass="nu-password" title="Mostrar contraseña por 3 segundos" aria-label="Mostrar contraseña">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
         </div>
         <div id="nu-error" class="alert alert-error hidden"></div>
         <div class="modal-actions">
           <button type="button" class="btn btn-outline" data-close="modal-new-user">Cancelar</button>
           <button type="submit" id="btn-submit-user" class="btn btn-primary">Crear Cuenta</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDITAR PERSONAL Y CONTRASEÑA (SOLO DIRECTOR / ADMIN) -->
+  <div id="modal-edit-user" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Editar Personal y Contraseña</h3>
+        <button type="button" class="modal-close" data-close="modal-edit-user">&times;</button>
+      </div>
+      <form id="form-edit-user" class="form-stack">
+        <input type="hidden" id="eu-id" />
+        <div class="form-group">
+          <label for="eu-nombres">Nombres *</label>
+          <input type="text" id="eu-nombres" required />
+        </div>
+        <div class="form-group">
+          <label for="eu-apellidos">Apellidos *</label>
+          <input type="text" id="eu-apellidos" required />
+        </div>
+        <div class="form-group">
+          <label for="eu-rol">Rol *</label>
+          <select id="eu-rol" required>
+            <option value="tutor">Tutor de Salón</option>
+            <option value="secretaria">Secretaría de Sede</option>
+            <option value="coordinador">Coordinador de Sede</option>
+            <option value="admin">Director / Admin</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="eu-sede">Sede asignada *</label>
+          <select id="eu-sede" required>
+            <option value="jauja">Jauja</option>
+            <option value="huancayo">Huancayo</option>
+            <option value="acolla">Acolla</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="eu-password">Nueva contraseña (opcional — dejar vacío si no cambia)</label>
+          <div class="password-wrapper">
+            <input type="password" id="eu-password" minlength="6" placeholder="Mínimo 6 caracteres" />
+            <button type="button" class="btn-eye-toggle" data-toggle-pass="eu-password" title="Mostrar contraseña por 3 segundos" aria-label="Mostrar contraseña">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="eu-error" class="alert alert-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" data-close="modal-edit-user">Cancelar</button>
+          <button type="submit" id="btn-save-edit-user" class="btn btn-primary">Guardar Cambios</button>
         </div>
       </form>
     </div>

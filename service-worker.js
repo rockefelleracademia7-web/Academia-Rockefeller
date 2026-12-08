@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rockefeller-asistencia-v4';
+const CACHE_NAME = 'rockefeller-asistencia-v5';
 const LOCAL_ASSETS = [
   './',
   './index.html',
@@ -52,7 +52,6 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
-  // No cachear peticiones dinámicas a la API de Supabase
   if (url.hostname.includes('supabase.co')) return;
 
   event.respondWith(
