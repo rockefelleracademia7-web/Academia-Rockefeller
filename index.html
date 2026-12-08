@@ -586,25 +586,33 @@
       <div class="modal-header">
         <h3>Agregar Alumno al Salón</h3>
         <button type="button" class="modal-close" data-close="modal-add-student">&times;</button>
-      </div>
-      <p id="modal-student-context" class="badge badge-navy" style="margin-bottom: 12px;"></p>
-      <form id="form-add-student" class="form-stack">
-           <div class="form-group">
-              <label for="st-dni">DNI del Estudiante (8 dígitos) *</label>
-                    <input 
-                        type="text" 
-                          id="st-dni" 
-                          maxlength="8" 
-                          inputmode="numeric" 
-                          pattern="[0-9]{8}" 
-                          placeholder="Ej. 74890597" 
-                          required 
-                        />
-                      </div>
-        
-          <label for="st-nombres">Nombres del alumno *</label>
-          <input type="text" id="st-nombres" placeholder="Ej. Juan Carlos" required />
-        </div>
+</div>
+<p id="modal-student-context" class="badge badge-navy" style="margin-bottom: 12px;"></p>
+
+<form id="form-add-student" class="form-stack">
+  <div class="form-group">
+    <label for="st-dni">DNI del Estudiante (8 dígitos) *</label>
+    <input
+      type="text"
+      id="st-dni"
+      maxlength="8"
+      inputmode="numeric"
+      pattern="[0-9]{8}"
+      placeholder="Ej. 74890597"
+      required
+    />
+  </div>
+
+  <div class="form-group">
+    <label for="st-nombres">Nombres del alumno *</label>
+    <input
+      type="text"
+      id="st-nombres"
+      placeholder="Ej. Juan Carlos"
+      required
+    />
+  </div>
+</form>
         <div class="form-group">
           <label for="st-apellidos">Apellidos del alumno *</label>
           <input type="text" id="st-apellidos" placeholder="Ej. Pérez Quispe" required />
