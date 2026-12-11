@@ -6,7 +6,6 @@
   <title>Academia Rockefeller | Registro de Asistencia</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" sizes="192x192" href="./img/icon-192.png" />
-  <link rel="icon" type="image/png" sizes="512x512" href="./img/icon-512.png" />
   <link rel="apple-touch-icon" sizes="192x192" href="./img/icon-192.png" />
   <link rel="apple-touch-icon" sizes="512x512" href="./img/icon-512.png" />
   <meta name="theme-color" content="#0b1f4d" />
@@ -33,7 +32,7 @@
   <!-- PANTALLA DE INICIO DE SESIÓN -->
   <section id="login-view" class="login-wrapper">
     <div class="login-card">
-      <img src="img/icon-512.png" alt="Logo Academia Rockefeller" class="login-logo" />
+      <img src="img/icon-512.jpg" alt="Logo Academia Rockefeller" class="login-logo" />
       <h1>Academia Rockefeller</h1>
       <p class="login-subtitle">Sistema Institucional de Asistencia de Alumnos</p>
 
@@ -55,6 +54,10 @@
           </div>
         </div>
         <div id="login-error" class="alert alert-error hidden"></div>
+        <p id="login-soporte-hint" class="login-soporte-hint hidden">
+          Si el problema continúa,
+          <button type="button" class="link-soporte" data-open-soporte>contacta a soporte técnico</button>.
+        </p>
         <button type="submit" id="btn-login" class="btn btn-primary btn-full">Ingresar al Sistema</button>
       </form>
 
@@ -65,6 +68,9 @@
       </div>
 
       <p class="login-footer">Sedes: Jauja • Huancayo • Acolla</p>
+      <button type="button" class="login-support-link" data-open-soporte>
+        ¿Problemas para ingresar? Contactar a soporte
+      </button>
     </div>
   </section>
 
@@ -510,7 +516,7 @@
             <h3 style="margin: 0 0 0.4rem 0; color: #92400e;">Fin de Ciclo Académico</h3>
             <p style="font-size: 0.9rem; color: #78350f; margin-bottom: 1rem;">
               Al terminar el ciclo (ej. Verano), descarga primero el respaldo completo en Excel de las 3 sedes.
-              Una vez descargado, se habilitará el botón para limpiar salones, alumnos y asistencias (las cuentas del personal se conservan).
+              Una vez descargado, se habilitará el botón para eliminar alumnos y asistencias. Los salones, la asignación de tutores y las cuentas del personal se conservan.
             </p>
 
             <div style="display: flex; gap: 10px; flex-wrap: wrap;">
@@ -519,17 +525,34 @@
               </button>
 
               <button type="button" id="btn-ciclo-cerrar" class="btn btn-danger-outline" disabled style="opacity: 0.5; cursor: not-allowed;">
-                2. Cerrar Ciclo y Limpiar Datos
+                2. Cerrar Ciclo y Eliminar Alumnos/Asistencias
               </button>
             </div>
           </div>
         </div>
       </section>
+
+      <!-- 8. VISTA PAGOS: BOLETAS, COBRANZAS Y ENTREGA DE DINERO -->
+      <section id="tab-pagos" class="tab-panel hidden">
+        <div id="pagos-root"></div>
+      </section>
+
+      <!-- 9. VISTA ADMIN: PANEL FINANCIERO, ENTREGAS, ANULACIONES Y TARIFAS -->
+      <section id="tab-finanzas" class="tab-panel hidden">
+        <div id="finanzas-root"></div>
+      </section>
     </main>
+
+    <footer class="app-footer">
+      <div class="app-footer-inner">
+        <span>Academia Rockefeller · Soporte técnico</span>
+        <button type="button" class="btn btn-sm btn-outline" data-open-soporte>Ver contactos</button>
+      </div>
+    </footer>
   </div>
 
   <!-- MODAL: DETALLE DE ALUMNOS DEL SALÓN (PARA DIRECTOR Y COORDINADOR) -->
-  <div id="modal-salon-detalle" class="modal-backdrop hidden">
+  <div id="modal-salon-detalle" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-box modal-lg">
       <div class="modal-header">
         <div>
@@ -576,7 +599,7 @@
   </div>
 
   <!-- MODAL: VISOR INTEGRADO DE PDF (COMPATIBLE CON CELULAR Y COMPUTADORA) -->
-  <div id="modal-pdf-viewer" class="modal-backdrop hidden">
+  <div id="modal-pdf-viewer" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-box modal-xl">
       <div class="modal-header">
         <div style="min-width: 0; flex: 1;">
@@ -585,6 +608,8 @@
         </div>
         <button type="button" class="modal-close" data-close="modal-pdf-viewer">&times;</button>
       </div>
+
+      <div id="pdf-viewer-note" class="hidden" style="background: var(--amber-bg); color: var(--amber); padding: 10px 14px; border-radius: 8px; font-size: 0.85rem; font-weight: 700; margin-bottom: 10px;"></div>
 
       <div class="pdf-viewer-toolbar">
         <div class="pdf-zoom-controls">
@@ -609,7 +634,7 @@
   </div>
 
   <!-- MODAL: RETIRAR ALUMNO DE LA LISTA -->
-  <div id="modal-retirar-alumno" class="modal-backdrop hidden">
+  <div id="modal-retirar-alumno" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="modal-header">
         <h3>Retirar Alumno de la Lista</h3>
@@ -635,7 +660,7 @@
   </div>
 
   <!-- MODAL: INSTRUCCIONES DE INSTALACIÓN PWA -->
-  <div id="modal-install-help" class="modal-backdrop hidden">
+  <div id="modal-install-help" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="modal-header">
         <h3>Instalar App en tu Dispositivo</h3>
@@ -656,7 +681,7 @@
   </div>
 
   <!-- MODAL: AGREGAR ALUMNO NUEVO -->
-  <div id="modal-add-student" class="modal-backdrop hidden">
+  <div id="modal-add-student" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="modal-header">
         <h3>Agregar Alumno al Salón</h3>
@@ -726,7 +751,7 @@
   </div>
 
   <!-- MODAL: EDITAR ALUMNO (DATOS O CAMBIO DE SALÓN / TURNO) -->
-  <div id="modal-edit-student" class="modal-backdrop hidden">
+  <div id="modal-edit-student" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="modal-header">
         <h3>Editar Alumno / Cambiar de Salón</h3>
@@ -786,7 +811,7 @@
   </div>
 
   <!-- MODAL: JUSTIFICAR FALTA (EXCLUSIVO SECRETARÍA) -->
-  <div id="modal-justify" class="modal-backdrop hidden">
+  <div id="modal-justify" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="modal-header">
         <h3>Justificar Inasistencia</h3>
@@ -809,7 +834,7 @@
   </div>
 
   <!-- MODAL: NUEVO SALÓN / SECCIÓN -->
-  <div id="modal-new-grado" class="modal-backdrop hidden">
+  <div id="modal-new-grado" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="modal-header">
         <h3>Crear Nuevo Salón / Sección</h3>
@@ -853,7 +878,7 @@
   </div>
 
   <!-- MODAL: CREAR USUARIO (TUTOR, SECRETARÍA, COORDINADOR) -->
-  <div id="modal-new-user" class="modal-backdrop hidden">
+  <div id="modal-new-user" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="modal-header">
         <h3>Registrar Personal</h3>
@@ -910,7 +935,7 @@
   </div>
 
   <!-- MODAL: EDITAR PERSONAL Y CONTRASEÑA (SOLO DIRECTOR / ADMIN) -->
-  <div id="modal-edit-user" class="modal-backdrop hidden">
+  <div id="modal-edit-user" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="modal-header">
         <h3>Editar Personal y Contraseña</h3>
@@ -961,6 +986,23 @@
           <button type="submit" id="btn-save-edit-user" class="btn btn-primary">Guardar Cambios</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: SOPORTE TÉCNICO -->
+  <div id="modal-soporte" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="soporte-titulo">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="soporte-titulo">Soporte Técnico</h3>
+          <p class="muted">Si el sistema presenta un error, comunícate con nosotros.</p>
+        </div>
+        <button type="button" class="modal-close" data-close="modal-soporte">&times;</button>
+      </div>
+      <div id="soporte-lista" class="soporte-grid"></div>
+      <div class="modal-actions" style="margin-top: 16px;">
+        <button type="button" class="btn btn-primary" data-close="modal-soporte">Cerrar</button>
+      </div>
     </div>
   </div>
 

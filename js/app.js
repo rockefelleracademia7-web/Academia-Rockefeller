@@ -4,7 +4,8 @@ import {
   SEDES_NOMBRES,
   formatearTutoresSalon,
   fechaHoyPeru,
-  formatearFechaLatam
+  formatearFechaLatam,
+  SOPORTE_CONTACTOS
 } from './config.js';
 import {
   generarPdfSalon,
@@ -12,6 +13,7 @@ import {
   generarPdfAdminConsolidado,
   generarPdfDetalladoSedes
 } from './pdf.js';
+import { initVistaPagos, initVistaAdminFinanzas, agregarHojasFinancieras } from './pagos.js';
 
 let currentUser = null;
 let currentProfile = null;
@@ -27,6 +29,8 @@ let deferredInstallPrompt = null;
 let currentPdfBlobUrl = null;
 let currentPdfDoc = null;
 let currentPdfZoom = 1.0;
+let pdfRenderToken = 0;
+let avisoSalonesMostrado = false;
 let addStudentContextMode = 'tutor';
 
 const $ = (id) => document.getElementById(id);
@@ -47,6 +51,54 @@ function escapeHtml(str = '') {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+
+// ============================================================================
+// SOPORTE TÉCNICO
+// ============================================================================
+function construirContactosSoporte() {
+  const contenedor = $('soporte-lista');
+  if (!contenedor) return;
+
+  const mensaje = encodeURIComponent('Hola, necesito soporte con el sistema de la Academia Rockefeller.');
+  contenedor.innerHTML = SOPORTE_CONTACTOS.map((contacto) => {
+    const telefonoInternacional = `+51${contacto.telefono}`;
+    const telefonoWhatsApp = telefonoInternacional.replace('+', '');
+    return `
+      <div class="soporte-card">
+        <span class="soporte-avatar">${escapeHtml(contacto.nombre.charAt(0))}</span>
+        <strong class="soporte-nombre">${escapeHtml(contacto.nombre)}</strong>
+        <span class="soporte-numero">${escapeHtml(contacto.telefono)}</span>
+        <div class="soporte-acciones">
+          <a class="btn btn-sm btn-gold" href="tel:${telefonoInternacional}" aria-label="Llamar a ${escapeHtml(contacto.nombre)}">Llamar</a>
+          <a class="btn btn-sm btn-whatsapp" href="https://wa.me/${telefonoWhatsApp}?text=${mensaje}" target="_blank" rel="noopener noreferrer" aria-label="Escribir por WhatsApp a ${escapeHtml(contacto.nombre)}">WhatsApp</a>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function abrirModalSoporte() {
+  $('modal-soporte')?.classList.remove('hidden');
+}
+
+function mostrarErrorLogin(mensaje) {
+  const errBox = $('login-error');
+  if (errBox) {
+    errBox.textContent = mensaje;
+    errBox.classList.remove('hidden');
+  }
+  $('login-soporte-hint')?.classList.remove('hidden');
+}
+
+function ocultarErrorLogin() {
+  $('login-error')?.classList.add('hidden');
+  $('login-soporte-hint')?.classList.add('hidden');
+}
+
+construirContactosSoporte();
+document.querySelectorAll('[data-open-soporte]').forEach((btn) => {
+  btn.addEventListener('click', abrirModalSoporte);
+});
 
 // ============================================================================
 // MOSTRAR CONTRASEÑA POR 3 SEGUNDOS (ÍCONO DE OJITO)
@@ -116,6 +168,7 @@ async function renderizarPaginasPdf() {
   const container = $('pdf-pages-container');
   if (!currentPdfDoc || !container) return;
 
+  const token = ++pdfRenderToken;
   container.innerHTML = '';
   const totalPaginas = currentPdfDoc.numPages;
   $('pdf-page-info').textContent = `${totalPaginas} ${totalPaginas === 1 ? 'página' : 'páginas'} • Vista lista`;
@@ -125,6 +178,7 @@ async function renderizarPaginasPdf() {
   const anchoDisponible = Math.max(container.clientWidth - 24, 260);
 
   for (let num = 1; num <= totalPaginas; num++) {
+    if (token !== pdfRenderToken) return;
     const page = await currentPdfDoc.getPage(num);
     const viewportBase = page.getViewport({ scale: 1 });
     const escalaBase = Math.min(anchoDisponible / viewportBase.width, 1.5);
@@ -143,15 +197,33 @@ async function renderizarPaginasPdf() {
 
     container.appendChild(canvas);
     await page.render({ canvasContext: ctx, viewport }).promise;
+    if (token !== pdfRenderToken) return;
   }
 }
 
-async function abrirVisorPdf(blobUrl, nombreArchivo, arrayBuffer) {
+async function abrirVisorPdf(blobUrl, nombreArchivo, arrayBuffer, opciones = {}) {
   if (currentPdfBlobUrl) {
     URL.revokeObjectURL(currentPdfBlobUrl);
   }
+  if (currentPdfDoc) {
+    try { currentPdfDoc.destroy(); } catch { /* noop */ }
+    currentPdfDoc = null;
+  }
+  pdfRenderToken++;
   currentPdfBlobUrl = blobUrl;
   currentPdfZoom = 1.0;
+
+  const descargable = opciones?.descargable !== false;
+  const nota = $('pdf-viewer-note');
+  if (nota) {
+    if (opciones?.esBoleta && !descargable) {
+      nota.textContent = 'Vista previa NO emitida: el documento lleva la marca BORRADOR. La descarga se habilita cuando la boleta es emitida.';
+      nota.classList.remove('hidden');
+    } else {
+      nota.textContent = '';
+      nota.classList.add('hidden');
+    }
+  }
 
   $('pdf-viewer-title').textContent = nombreArchivo;
   $('pdf-page-info').textContent = 'Cargando vista previa...';
@@ -159,9 +231,13 @@ async function abrirVisorPdf(blobUrl, nombreArchivo, arrayBuffer) {
   const dlLink = $('btn-pdf-download-direct');
   dlLink.href = blobUrl;
   dlLink.download = nombreArchivo;
+  dlLink.classList.toggle('hidden', !descargable);
 
   const openTabLink = $('btn-pdf-open-tab');
-  if (openTabLink) openTabLink.href = blobUrl;
+  if (openTabLink) {
+    openTabLink.href = blobUrl;
+    openTabLink.classList.toggle('hidden', !descargable);
+  }
 
   const container = $('pdf-pages-container');
   container.innerHTML = '<div class="pdf-loading-msg">Renderizando documento PDF...</div>';
@@ -176,14 +252,55 @@ async function abrirVisorPdf(blobUrl, nombreArchivo, arrayBuffer) {
       currentPdfDoc = await loadingTask.promise;
       await renderizarPaginasPdf();
     } else {
-      container.innerHTML =
-        '<div class="pdf-loading-msg">Vista previa no disponible sin librería. Usa el botón <strong>Descargar Archivo PDF</strong> de abajo.</div>';
+      container.innerHTML = descargable
+        ? '<div class="pdf-loading-msg">Vista previa no disponible sin librería. Usa el botón <strong>Descargar Archivo PDF</strong> de abajo.</div>'
+        : '<div class="pdf-loading-msg">Vista previa no disponible. Este documento aún no fue emitido y no se puede descargar.</div>';
     }
   } catch (err) {
-    container.innerHTML =
-      '<div class="pdf-loading-msg">No se pudo previsualizar en pantalla. Pulsa <strong>Descargar Archivo PDF</strong> para abrirlo.</div>';
+    currentPdfDoc = null;
+    container.innerHTML = descargable
+      ? '<div class="pdf-loading-msg">No se pudo previsualizar en pantalla. Pulsa <strong>Descargar Archivo PDF</strong> para abrirlo.</div>'
+      : '<div class="pdf-loading-msg">No se pudo previsualizar el borrador. Cierra esta ventana e inténtalo nuevamente.</div>';
   }
 }
+
+function cerrarVisorPdf() {
+  pdfRenderToken++;
+  $('modal-pdf-viewer')?.classList.add('hidden');
+
+  if (currentPdfDoc) {
+    try { currentPdfDoc.destroy(); } catch { /* noop */ }
+    currentPdfDoc = null;
+  }
+  if (currentPdfBlobUrl) {
+    URL.revokeObjectURL(currentPdfBlobUrl);
+    currentPdfBlobUrl = null;
+  }
+
+  const contenedor = $('pdf-pages-container');
+  if (contenedor) contenedor.innerHTML = '';
+
+  const dlLink = $('btn-pdf-download-direct');
+  if (dlLink) {
+    dlLink.href = '#';
+    dlLink.removeAttribute('download');
+  }
+  const openTabLink = $('btn-pdf-open-tab');
+  if (openTabLink) openTabLink.href = '#';
+}
+
+function cerrarModalSuperior() {
+  const abiertos = Array.from(document.querySelectorAll('.modal-backdrop:not(.hidden)'));
+  if (abiertos.length === 0) return false;
+  const ultimo = abiertos[abiertos.length - 1];
+  if (ultimo.id === 'modal-pdf-viewer') cerrarVisorPdf();
+  else ultimo.classList.add('hidden');
+  return true;
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') cerrarModalSuperior();
+});
 
 $('btn-pdf-zoom-in')?.addEventListener('click', async () => {
   if (!currentPdfDoc || currentPdfZoom >= 2.2) return;
@@ -237,26 +354,33 @@ $('login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!verificarConexionOnline()) return;
   const btn = $('btn-login');
-  const errBox = $('login-error');
-  errBox.classList.add('hidden');
+  ocultarErrorLogin();
   btn.disabled = true;
   btn.textContent = 'Verificando...';
 
   const email = $('login-email').value.trim();
   const password = $('login-password').value;
 
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  try {
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
 
-  btn.disabled = false;
-  btn.textContent = 'Ingresar al Sistema';
+    if (error) {
+      const esErrorRed = /fetch|network|failed to fetch|load failed/i.test(error.message || '');
+      mostrarErrorLogin(
+        esErrorRed
+          ? 'No se pudo conectar con el servidor. Revisa tu conexión e intenta nuevamente.'
+          : 'Correo o contraseña incorrectos.'
+      );
+      return;
+    }
 
-  if (error) {
-    errBox.textContent = 'Correo o contraseña incorrectos.';
-    errBox.classList.remove('hidden');
-    return;
+    await cargarPerfilYArrancar(data.user);
+  } catch (err) {
+    mostrarErrorLogin('No se pudo conectar con el servidor: ' + (err?.message || err));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Ingresar al Sistema';
   }
-
-  await cargarPerfilYArrancar(data.user);
 });
 
 $('btn-logout').addEventListener('click', async () => {
@@ -273,15 +397,25 @@ async function cargarPerfilYArrancar(user) {
     .eq('id', user.id)
     .single();
 
-  if (error || !perfil || !perfil.activo) {
+  if (error && error.code !== 'PGRST116') {
+    // Error de red/permisos: no cerramos la sesión para no expulsar al usuario.
+    mostrarErrorLogin(
+      navigator.onLine
+        ? 'No se pudo cargar tu perfil. Intenta nuevamente en unos segundos.'
+        : 'Sin conexión a Internet. Conéctate para cargar tu perfil.'
+    );
+    return;
+  }
+
+  if (!perfil || !perfil.activo) {
     await supabase.auth.signOut({ scope: 'local' });
     sessionStorage.clear();
-    $('login-error').textContent = 'Tu cuenta no tiene un perfil activo asignado.';
-    $('login-error').classList.remove('hidden');
+    mostrarErrorLogin('Tu cuenta no tiene un perfil activo asignado.');
     return;
   }
 
   currentProfile = perfil;
+  ocultarErrorLogin();
   $('login-view').classList.add('hidden');
   $('app-view').classList.remove('hidden');
 
@@ -303,18 +437,22 @@ function construirNavegacionPorRol() {
     secretaria: [
       { id: 'tab-secretaria-faltas', label: 'Control de Faltas y WhatsApp' },
       { id: 'tab-gestion-alumnos', label: 'Gestión de Alumnos' },
-      { id: 'tab-secretaria-carga', label: 'Carga Masiva Excel' }
+      { id: 'tab-secretaria-carga', label: 'Carga Masiva Excel' },
+      { id: 'tab-pagos', label: 'Boletas y Cobranzas' }
     ],
     coordinador: [
       { id: 'tab-admin-resumen', label: 'Asistencia de mi Sede' },
       { id: 'tab-gestion-alumnos', label: 'Gestión de Alumnos' },
-      { id: 'tab-admin-salones', label: 'Delegar Tutores (Mi Sede)' }
+      { id: 'tab-admin-salones', label: 'Delegar Tutores (Mi Sede)' },
+      { id: 'tab-pagos', label: 'Boletas y Cobranzas' }
     ],
     admin: [
       { id: 'tab-admin-resumen', label: 'Consolidado 3 Sedes' },
       { id: 'tab-gestion-alumnos', label: 'Gestión de Alumnos' },
       { id: 'tab-admin-salones', label: 'Salones y Tutores' },
-      { id: 'tab-admin-usuarios', label: 'Personal y Roles' }
+      { id: 'tab-admin-usuarios', label: 'Personal y Roles' },
+      { id: 'tab-pagos', label: 'Boletas y Cobranzas' },
+      { id: 'tab-finanzas', label: 'Panel Financiero' }
     ]
   };
 
@@ -346,6 +484,12 @@ function activarTab(tabId) {
   if (tabId === 'tab-admin-resumen') initVistaAdminResumen();
   if (tabId === 'tab-admin-salones') initVistaAdminSalones();
   if (tabId === 'tab-admin-usuarios') initVistaAdminUsuarios();
+  if (tabId === 'tab-pagos') {
+    initVistaPagos({ profile: currentProfile, abrirVisorPdf, showToast });
+  }
+  if (tabId === 'tab-finanzas') {
+    initVistaAdminFinanzas({ profile: currentProfile, abrirVisorPdf, showToast });
+  }
 }
 
 // ============================================================================
@@ -354,7 +498,7 @@ function activarTab(tabId) {
 async function initVistaTutor() {
   const sedeSelect = $('tutor-sede');
   sedeSelect.innerHTML = `<option value="${currentProfile.sede_id}">${SEDES_NOMBRES[currentProfile.sede_id]}</option>`;
-  $('tutor-fecha').value = fechaHoyPeru();
+  if (!$('tutor-fecha').value) $('tutor-fecha').value = fechaHoyPeru();
   await cargarGradosTutor();
 }
 
@@ -362,7 +506,7 @@ async function cargarGradosTutor() {
   const sedeId = currentProfile.sede_id;
   const turno = $('tutor-turno').value;
 
-  const { data: grados } = await supabase
+  const { data: grados, error } = await supabase
     .from('grados')
     .select('*, tutor:perfiles!tutor_id(nombres, apellidos), tutor2:perfiles!tutor_id_2(nombres, apellidos)')
     .eq('sede_id', sedeId)
@@ -371,15 +515,30 @@ async function cargarGradosTutor() {
     .order('nivel')
     .order('nombre');
 
+  if (error) {
+    showToast('No se pudieron cargar los salones: ' + error.message);
+    return;
+  }
+
   const asignados = (grados || []).filter(
     g => g.tutor_id === currentProfile.id || g.tutor_id_2 === currentProfile.id
   );
   const listaFinal = asignados.length > 0 ? asignados : (grados || []);
 
+  if (asignados.length === 0 && (grados || []).length > 0 && !avisoSalonesMostrado) {
+    avisoSalonesMostrado = true;
+    showToast('No tienes salones asignados: se muestran todos los de tu sede.');
+  }
+
   const select = $('tutor-grado');
+  const seleccionAnterior = select.value;
   select.innerHTML = listaFinal.length
     ? listaFinal.map(g => `<option value="${g.id}">${escapeHtml(g.nivel)} — ${escapeHtml(g.nombre)}</option>`).join('')
     : '<option value="">Sin grados disponibles</option>';
+
+  if (seleccionAnterior && listaFinal.some(g => g.id === seleccionAnterior)) {
+    select.value = seleccionAnterior;
+  }
 
   window._gradosCacheTutor = listaFinal;
   await cargarListaAlumnosTutor();
@@ -391,13 +550,31 @@ $('tutor-fecha').addEventListener('change', cargarListaAlumnosTutor);
 
 async function cargarListaAlumnosTutor() {
   const gradoId = $('tutor-grado').value;
-  const fecha = $('tutor-fecha').value;
+  let fecha = $('tutor-fecha').value;
 
   if (!gradoId) {
+    tutorAlumnos = [];
+    tutorAsistenciasMap = {};
+    tutorGradoActual = null;
+    $('tutor-students-tbody').innerHTML =
+      '<tr><td colspan="4" class="empty-cell">Selecciona un grado para cargar la lista.</td></tr>';
+    $('tutor-salon-meta').classList.add('hidden');
+    $('tutor-quick-bar').classList.add('hidden');
+    $('tutor-date-lock-banner').classList.add('hidden');
     $('btn-open-add-student').disabled = true;
     $('btn-tutor-pdf').disabled = true;
     $('btn-save-attendance').disabled = true;
+    $('btn-mark-all-present').disabled = true;
+    $('tutor-total-count').textContent = '0';
+    $('count-p').textContent = '0';
+    $('count-f').textContent = '0';
+    $('count-fj').textContent = '0';
     return;
+  }
+
+  if (!fecha) {
+    fecha = fechaHoyPeru();
+    $('tutor-fecha').value = fecha;
   }
 
   tutorGradoActual = (window._gradosCacheTutor || []).find(g => g.id === gradoId);
@@ -409,7 +586,7 @@ async function cargarListaAlumnosTutor() {
     : `${currentProfile.nombres} ${currentProfile.apellidos}`;
   $('tutor-salon-meta').classList.remove('hidden');
 
-  const [{ data: alumnos }, { data: asistencias }] = await Promise.all([
+  const [resAlumnos, resAsistencias] = await Promise.all([
     supabase
       .from('alumnos')
       .select('*')
@@ -424,9 +601,14 @@ async function cargarListaAlumnosTutor() {
       .eq('fecha', fecha)
   ]);
 
-  tutorAlumnos = alumnos || [];
+  if (resAlumnos.error || resAsistencias.error) {
+    showToast('No se pudo cargar la lista: ' + (resAlumnos.error || resAsistencias.error).message);
+    return;
+  }
+
+  tutorAlumnos = resAlumnos.data || [];
   tutorAsistenciasMap = {};
-  (asistencias || []).forEach(a => {
+  (resAsistencias.data || []).forEach(a => {
     tutorAsistenciasMap[a.alumno_id] = a;
   });
 
@@ -445,6 +627,7 @@ function renderTablaTutor() {
     tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">No hay alumnos activos en este salón. Usa "+ Agregar alumno" para registrar.</td></tr>';
     $('tutor-quick-bar').classList.add('hidden');
     $('btn-save-attendance').disabled = true;
+    $('btn-mark-all-present').disabled = true;
     $('btn-tutor-pdf').disabled = true;
     return;
   }
@@ -524,6 +707,7 @@ function renderTablaTutor() {
 
 // RETIRAR ALUMNO (LÓGICO O DEFINITIVO)
 $('btn-confirmar-retiro-logico').addEventListener('click', async () => {
+  if (!verificarConexionOnline()) return;
   const id = $('retirar-alumno-id').value;
   const { error } = await supabase.from('alumnos').update({ activo: false }).eq('id', id);
   if (error) {
@@ -537,6 +721,7 @@ $('btn-confirmar-retiro-logico').addEventListener('click', async () => {
 });
 
 $('btn-confirmar-eliminar-bd').addEventListener('click', async () => {
+  if (!verificarConexionOnline()) return;
   const id = $('retirar-alumno-id').value;
   if (!confirm('¿Eliminar definitivamente este estudiante y sus registros de la base de datos?')) return;
   const { error } = await supabase.from('alumnos').delete().eq('id', id);
@@ -595,51 +780,64 @@ $('btn-save-attendance').addEventListener('click', async () => {
   const turno = $('tutor-turno').value;
   const gradoId = $('tutor-grado').value;
 
-  // Verificar en tiempo real qué alumnos ya justificó Secretaría en Supabase para no sobrescribirlos
-  const { data: yaJustificados } = await supabase
-    .from('asistencias')
-    .select('alumno_id')
-    .eq('grado_id', gradoId)
-    .eq('fecha', fecha)
-    .eq('estado', 'falta_justificada');
-
-  const idsJustificadosEnBD = new Set((yaJustificados || []).map(x => x.alumno_id));
-
-  const payload = tutorAlumnos
-    .filter(al => {
-      const estLocal = tutorAsistenciasMap[al.id]?.estado;
-      return estLocal !== 'falta_justificada' && !idsJustificadosEnBD.has(al.id);
-    })
-    .map(al => ({
-      sede_id: currentProfile.sede_id,
-      turno,
-      grado_id: gradoId,
-      alumno_id: al.id,
-      fecha,
-      estado: tutorAsistenciasMap[al.id].estado,
-      registrado_por: currentProfile.id
-    }));
-
-  if (payload.length > 0) {
-    const { error } = await supabase
-      .from('asistencias')
-      .upsert(payload, { onConflict: 'alumno_id,fecha' });
-
-    if (error) {
-      alert('Error al guardar asistencia: ' + error.message);
-      btn.disabled = false;
-      btn.textContent = 'Guardar Asistencia del Salón';
-      return;
-    }
+  if (!gradoId) {
+    btn.disabled = false;
+    btn.textContent = 'Guardar Asistencia del Salón';
+    alert('Selecciona un salón antes de guardar.');
+    return;
   }
 
-  btn.disabled = false;
-  btn.textContent = 'Guardar Asistencia del Salón';
-  showToast('Asistencia guardada correctamente ✓');
-  await cargarListaAlumnosTutor();
+  try {
+    // Verificar en tiempo real qué alumnos ya justificó Secretaría en Supabase para no sobrescribirlos
+    const { data: yaJustificados, error: errJust } = await supabase
+      .from('asistencias')
+      .select('alumno_id')
+      .eq('grado_id', gradoId)
+      .eq('fecha', fecha)
+      .eq('estado', 'falta_justificada');
+
+    if (errJust) throw new Error(errJust.message);
+
+    const idsJustificadosEnBD = new Set((yaJustificados || []).map(x => x.alumno_id));
+
+    const payload = tutorAlumnos
+      .filter(al => {
+        const estLocal = tutorAsistenciasMap[al.id]?.estado;
+        return estLocal !== 'falta_justificada' && !idsJustificadosEnBD.has(al.id);
+      })
+      .map(al => ({
+        sede_id: currentProfile.sede_id,
+        turno,
+        grado_id: gradoId,
+        alumno_id: al.id,
+        fecha,
+        estado: tutorAsistenciasMap[al.id]?.estado || 'presente',
+        registrado_por: currentProfile.id
+      }));
+
+    if (payload.length > 0) {
+      const { error } = await supabase
+        .from('asistencias')
+        .upsert(payload, { onConflict: 'alumno_id,fecha' });
+
+      if (error) throw new Error(error.message);
+    }
+
+    showToast('Asistencia guardada correctamente ✓');
+    await cargarListaAlumnosTutor();
+  } catch (err) {
+    alert('Error al guardar asistencia: ' + (err?.message || err));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Guardar Asistencia del Salón';
+  }
 });
 
 $('btn-tutor-pdf').addEventListener('click', async () => {
+  if (!tutorAlumnos.length) {
+    alert('No hay alumnos para generar el PDF.');
+    return;
+  }
   const filas = tutorAlumnos.map(al => {
     const reg = tutorAsistenciasMap[al.id];
     return {
@@ -654,22 +852,26 @@ $('btn-tutor-pdf').addEventListener('click', async () => {
     };
   });
 
-  await generarPdfSalon({
-    sedeId: currentProfile.sede_id,
-    turno: $('tutor-turno').value,
-    gradoNombre: tutorGradoActual?.nombre || '',
-    fecha: $('tutor-fecha').value,
-    tutorNombre: $('tutor-encargado-nombre').textContent,
-    filas,
-    onPreview: abrirVisorPdf
-  });
+  try {
+    await generarPdfSalon({
+      sedeId: currentProfile.sede_id,
+      turno: $('tutor-turno').value,
+      gradoNombre: tutorGradoActual?.nombre || '',
+      fecha: $('tutor-fecha').value,
+      tutorNombre: $('tutor-encargado-nombre').textContent,
+      filas,
+      onPreview: abrirVisorPdf
+    });
+  } catch (err) {
+    alert('No se pudo generar el PDF: ' + (err?.message || err));
+  }
 });
 
 // ============================================================================
 // MODAL AGREGAR ALUMNO INDIVIDUAL (TUTOR Y GESTIÓN DE ALUMNOS)
 // ============================================================================
 async function cargarSalonesSelectorModal(sedeId, turno, selectElement, gradoPreseleccionado = '') {
-  const { data: grados } = await supabase
+  const { data: grados, error } = await supabase
     .from('grados')
     .select('*')
     .eq('sede_id', sedeId)
@@ -677,6 +879,11 @@ async function cargarSalonesSelectorModal(sedeId, turno, selectElement, gradoPre
     .eq('activo', true)
     .order('nivel')
     .order('nombre');
+
+  if (error) {
+    showToast('No se pudieron cargar los salones: ' + error.message);
+    return;
+  }
 
   selectElement.innerHTML = (grados || []).length
     ? grados.map(g => `<option value="${g.id}" ${g.id === gradoPreseleccionado ? 'selected' : ''}>${escapeHtml(g.nivel)} — ${escapeHtml(g.nombre)}</option>`).join('')
@@ -746,6 +953,7 @@ function validarCamposAlumnoNuevo() {
 
 $('form-add-student').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!verificarConexionOnline()) return;
   if (!validarCamposAlumnoNuevo()) return;
 
   const btn = $('btn-submit-student');
@@ -755,30 +963,36 @@ $('form-add-student').addEventListener('submit', async (e) => {
   const turno = addStudentContextMode === 'tutor' ? $('tutor-turno').value : $('st-turno-select').value;
   const gradoId = addStudentContextMode === 'tutor' ? $('tutor-grado').value : $('st-grado-select').value;
 
-  const { error } = await supabase.from('alumnos').insert({
-    sede_id: sedeId,
-    turno,
-    grado_id: gradoId,
-    dni: $('st-dni').value.trim(),
-    apellidos: $('st-apellidos').value.trim(),
-    nombres: $('st-nombres').value.trim(),
-    nombre_apoderado: $('st-apoderado').value.trim(),
-    celular_apoderado: $('st-celular').value.trim()
-  });
+  try {
+    const { error } = await supabase.from('alumnos').insert({
+      sede_id: sedeId,
+      turno,
+      grado_id: gradoId,
+      dni: $('st-dni').value.trim(),
+      apellidos: $('st-apellidos').value.trim(),
+      nombres: $('st-nombres').value.trim(),
+      nombre_apoderado: $('st-apoderado').value.trim(),
+      celular_apoderado: $('st-celular').value.trim()
+    });
 
-  if (error) {
-    $('st-form-error').textContent = error.code === '23505'
-      ? 'Ya existe un estudiante registrado con ese número de DNI.'
-      : 'Error al guardar: ' + error.message;
+    if (error) {
+      $('st-form-error').textContent = error.code === '23505'
+        ? 'Ya existe un estudiante registrado con ese número de DNI.'
+        : 'Error al guardar: ' + error.message;
+      $('st-form-error').classList.remove('hidden');
+      return;
+    }
+
+    $('modal-add-student').classList.add('hidden');
+    showToast('Alumno registrado correctamente ✓');
+    if (addStudentContextMode === 'tutor') await cargarListaAlumnosTutor();
+    else await cargarListaGestionAlumnos();
+  } catch (err) {
+    $('st-form-error').textContent = 'Error de conexión: ' + (err?.message || err);
     $('st-form-error').classList.remove('hidden');
+  } finally {
     btn.disabled = false;
-    return;
   }
-
-  $('modal-add-student').classList.add('hidden');
-  showToast('Alumno registrado correctamente ✓');
-  if (addStudentContextMode === 'tutor') await cargarListaAlumnosTutor();
-  else await cargarListaGestionAlumnos();
 });
 
 // ============================================================================
@@ -808,6 +1022,7 @@ async function abrirModalEditarAlumno(al) {
 
 $('form-edit-student')?.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!verificarConexionOnline()) return;
   const id = $('edit-st-id').value;
   const dni = $('edit-st-dni').value.trim();
   const apellidos = $('edit-st-apellidos').value.trim();
@@ -835,34 +1050,39 @@ $('form-edit-student')?.addEventListener('submit', async (e) => {
   const btn = $('btn-save-edit-student');
   btn.disabled = true;
 
-  const { error } = await supabase
-    .from('alumnos')
-    .update({
-      sede_id: $('edit-st-sede').value,
-      turno: $('edit-st-turno').value,
-      grado_id: gradoId,
-      dni,
-      apellidos,
-      nombres,
-      nombre_apoderado: apoderado,
-      celular_apoderado: celular
-    })
-    .eq('id', id);
+  try {
+    const { error } = await supabase
+      .from('alumnos')
+      .update({
+        sede_id: $('edit-st-sede').value,
+        turno: $('edit-st-turno').value,
+        grado_id: gradoId,
+        dni,
+        apellidos,
+        nombres,
+        nombre_apoderado: apoderado,
+        celular_apoderado: celular
+      })
+      .eq('id', id);
 
-  btn.disabled = false;
+    if (error) {
+      $('edit-st-error').textContent = error.code === '23505'
+        ? 'Ya existe otro alumno registrado con ese mismo DNI.'
+        : 'Error al actualizar: ' + error.message;
+      $('edit-st-error').classList.remove('hidden');
+      return;
+    }
 
-  if (error) {
-    $('edit-st-error').textContent = error.code === '23505'
-      ? 'Ya existe otro alumno registrado con ese mismo DNI.'
-      : 'Error al actualizar: ' + error.message;
+    $('modal-edit-student').classList.add('hidden');
+    showToast('Datos del alumno actualizados ✓');
+    if (!$('tab-tutor').classList.contains('hidden')) await cargarListaAlumnosTutor();
+    if (!$('tab-gestion-alumnos').classList.contains('hidden')) await cargarListaGestionAlumnos();
+  } catch (err) {
+    $('edit-st-error').textContent = 'Error de conexión: ' + (err?.message || err);
     $('edit-st-error').classList.remove('hidden');
-    return;
+  } finally {
+    btn.disabled = false;
   }
-
-  $('modal-edit-student').classList.add('hidden');
-  showToast('Datos del alumno actualizados ✓');
-  if (!$('tab-tutor').classList.contains('hidden')) await cargarListaAlumnosTutor();
-  if (!$('tab-gestion-alumnos').classList.contains('hidden')) await cargarListaGestionAlumnos();
 });
 
 // ============================================================================
@@ -883,13 +1103,23 @@ async function initVistaGestionAlumnos() {
 async function cargarSalonesFiltroGestion() {
   const sede = currentProfile.rol !== 'admin' ? currentProfile.sede_id : $('gest-sede').value;
   const turno = $('gest-turno').value;
+  const seleccionAnterior = $('gest-grado').value;
 
   let q = supabase.from('grados').select('*').eq('sede_id', sede).eq('activo', true).order('nombre');
   if (turno !== 'TODOS') q = q.eq('turno', turno);
 
-  const { data: grados } = await q;
+  const { data: grados, error } = await q;
+  if (error) {
+    showToast('No se pudieron cargar los salones: ' + error.message);
+    return;
+  }
+
   $('gest-grado').innerHTML = '<option value="TODOS">Todos los grados</option>' +
     (grados || []).map(g => `<option value="${g.id}">${escapeHtml(g.nombre)} (${g.turno})</option>`).join('');
+
+  if (seleccionAnterior && (grados || []).some(g => g.id === seleccionAnterior)) {
+    $('gest-grado').value = seleccionAnterior;
+  }
 }
 
 $('gest-sede')?.addEventListener('change', async () => {
@@ -919,7 +1149,11 @@ async function cargarListaGestionAlumnos() {
   if (turno !== 'TODOS') q = q.eq('turno', turno);
   if (gradoId !== 'TODOS') q = q.eq('grado_id', gradoId);
 
-  const { data } = await q;
+  const { data, error } = await q;
+  if (error) {
+    showToast('No se pudo cargar la lista de alumnos: ' + error.message);
+    return;
+  }
   gestionAlumnosCache = data || [];
   renderTablaGestionAlumnos();
 }
@@ -976,18 +1210,28 @@ function renderTablaGestionAlumnos() {
 // ============================================================================
 async function initVistaSecretariaFaltas() {
   const sedeId = currentProfile.sede_id;
+  const seleccionGrado = $('sec-grado').value;
   $('sec-sede').innerHTML = `<option value="${sedeId}">${SEDES_NOMBRES[sedeId]}</option>`;
-  $('sec-fecha').value = fechaHoyPeru();
+  if (!$('sec-fecha').value) $('sec-fecha').value = fechaHoyPeru();
 
-  const { data: grados } = await supabase
+  const { data: grados, error } = await supabase
     .from('grados')
     .select('*')
     .eq('sede_id', sedeId)
     .order('turno')
     .order('nombre');
 
+  if (error) {
+    showToast('No se pudieron cargar los salones: ' + error.message);
+    return;
+  }
+
   $('sec-grado').innerHTML = '<option value="TODOS">Todos los grados</option>' +
     (grados || []).map(g => `<option value="${g.id}">${escapeHtml(g.nombre)} (${g.turno})</option>`).join('');
+
+  if (!['TODOS', ''].includes(seleccionGrado) && (grados || []).some(g => g.id === seleccionGrado)) {
+    $('sec-grado').value = seleccionGrado;
+  }
 
   await cargarFaltasSecretaria();
 }
@@ -998,6 +1242,8 @@ async function initVistaSecretariaFaltas() {
 
 async function cargarFaltasSecretaria() {
   const fecha = $('sec-fecha').value;
+  if (!fecha) return;
+
   const turno = $('sec-turno').value;
   const gradoId = $('sec-grado').value;
   const estado = $('sec-estado').value;
@@ -1030,14 +1276,15 @@ async function cargarFaltasSecretaria() {
   }
 
   tbody.innerHTML = secRegistrosActuales.map(r => {
-    const alumnoNombre = `${r.alumnos.apellidos}, ${r.alumnos.nombres}`;
-    const cel = r.alumnos.celular_apoderado;
-    const saludoApoderado = r.alumnos.nombre_apoderado
-      ? `Estimado(a) ${r.alumnos.nombre_apoderado}`
+    const alumno = r.alumnos || {};
+    const alumnoNombre = `${alumno.apellidos || ''}, ${alumno.nombres || ''}`;
+    const cel = alumno.celular_apoderado || '';
+    const saludoApoderado = alumno.nombre_apoderado
+      ? `Estimado(a) ${alumno.nombre_apoderado}`
       : 'Estimado(a) padre/madre de familia';
     const mensajeWa = encodeURIComponent(
       `${saludoApoderado}, le saludamos de Academia Rockefeller (Sede ${SEDES_NOMBRES[currentProfile.sede_id]}). ` +
-      `Le informamos que el estudiante ${r.alumnos.nombres} ${r.alumnos.apellidos} (DNI: ${r.alumnos.dni || '-'}) del salón ${r.grados?.nombre || ''} (Turno ${r.turno}) ` +
+      `Le informamos que el estudiante ${alumno.nombres || ''} ${alumno.apellidos || ''} (DNI: ${alumno.dni || '-'}) del salón ${r.grados?.nombre || ''} (Turno ${r.turno}) ` +
       `registró INASISTENCIA el día ${formatearFechaLatam(r.fecha)}. Agradeceremos comunicarse con Secretaría.`
     );
 
@@ -1062,11 +1309,11 @@ async function cargarFaltasSecretaria() {
       <tr>
         <td>
           <strong>${escapeHtml(alumnoNombre)}</strong>
-          <div class="muted" style="font-size:0.78rem;">DNI: ${escapeHtml(r.alumnos.dni || '-')}</div>
+          <div class="muted" style="font-size:0.78rem;">DNI: ${escapeHtml(alumno.dni || '-')}</div>
         </td>
         <td>${escapeHtml(r.grados?.nombre || '')} <small class="muted">(${r.turno})</small></td>
         <td>
-          <div>${escapeHtml(r.alumnos.nombre_apoderado || '-')}</div>
+          <div>${escapeHtml(alumno.nombre_apoderado || '-')}</div>
           <strong>${escapeHtml(cel)}</strong>
         </td>
         <td>${estadoHtml}</td>
@@ -1086,11 +1333,20 @@ async function cargarFaltasSecretaria() {
   tbody.querySelectorAll('[data-wa-id]').forEach(link => {
     link.addEventListener('click', async () => {
       const id = link.dataset.waId;
-      await supabase
-        .from('asistencias')
-        .update({ notificado_whatsapp: true, fecha_notificacion: new Date().toISOString() })
-        .eq('id', id);
-      setTimeout(cargarFaltasSecretaria, 600);
+      try {
+        const { error } = await supabase
+          .from('asistencias')
+          .update({ notificado_whatsapp: true, fecha_notificacion: new Date().toISOString() })
+          .eq('id', id);
+
+        if (error) {
+          showToast('No se pudo registrar el aviso: ' + error.message);
+          return;
+        }
+        await cargarFaltasSecretaria();
+      } catch (err) {
+        showToast('No se pudo registrar el aviso: ' + (err?.message || err));
+      }
     });
   });
 
@@ -1107,31 +1363,43 @@ async function cargarFaltasSecretaria() {
 
 $('form-justify').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!verificarConexionOnline()) return;
+
+  const btn = e.submitter || null;
+  if (btn) btn.disabled = true;
+
   const id = $('justify-asistencia-id').value;
   const motivo = $('justify-motivo').value.trim();
 
-  const { error } = await supabase
-    .from('asistencias')
-    .update({ estado: 'falta_justificada', motivo_justificacion: motivo })
-    .eq('id', id);
+  try {
+    const { error } = await supabase
+      .from('asistencias')
+      .update({ estado: 'falta_justificada', motivo_justificacion: motivo })
+      .eq('id', id);
 
-  if (error) {
-    alert(error.message);
-    return;
+    if (error) throw new Error(error.message);
+
+    $('modal-justify').classList.add('hidden');
+    showToast('Falta cambiada a Justificada ✓');
+    await cargarFaltasSecretaria();
+  } catch (err) {
+    alert('No se pudo justificar la falta: ' + (err?.message || err));
+  } finally {
+    if (btn) btn.disabled = false;
   }
-
-  $('modal-justify').classList.add('hidden');
-  showToast('Falta cambiada a Justificada ✓');
-  await cargarFaltasSecretaria();
 });
 
 $('btn-sec-pdf').addEventListener('click', async () => {
-  await generarPdfSecretariaFaltas({
-    sedeId: currentProfile.sede_id,
-    fecha: $('sec-fecha').value,
-    filas: secRegistrosActuales,
-    onPreview: abrirVisorPdf
-  });
+  try {
+    await generarPdfSecretariaFaltas({
+      sedeId: currentProfile.sede_id,
+      fecha: $('sec-fecha').value,
+      filas: secRegistrosActuales,
+      onPreview: abrirVisorPdf
+    });
+  } catch (err) {
+    alert('No se pudo generar el PDF: ' + (err?.message || err));
+  }
 });
 
 // ============================================================================
@@ -1144,7 +1412,7 @@ async function initVistaSecretariaCarga() {
 }
 
 async function cargarGradosBulk() {
-  const { data: grados } = await supabase
+  const { data: grados, error } = await supabase
     .from('grados')
     .select('*')
     .eq('sede_id', currentProfile.sede_id)
@@ -1152,26 +1420,28 @@ async function cargarGradosBulk() {
     .order('nivel')
     .order('nombre');
 
-  $('bulk-grado').innerHTML = (grados || [])
-    .map(g => `<option value="${g.id}">${escapeHtml(g.nivel)} — ${escapeHtml(g.nombre)}</option>`)
-    .join('');
+  if (error) {
+    showToast('No se pudieron cargar los salones: ' + error.message);
+    return;
+  }
+
+  const seleccionAnterior = $('bulk-grado').value;
+
+  $('bulk-grado').innerHTML = (grados || []).length
+    ? (grados || []).map(g => `<option value="${g.id}">${escapeHtml(g.nivel)} — ${escapeHtml(g.nombre)}</option>`).join('')
+    : '<option value="">Sin salones disponibles</option>';
+
+  if (seleccionAnterior && (grados || []).some(g => g.id === seleccionAnterior)) {
+    $('bulk-grado').value = seleccionAnterior;
+  }
 }
 
 $('bulk-turno').addEventListener('change', cargarGradosBulk);
 
 $('btn-download-template').addEventListener('click', () => {
   const wb = XLSX.utils.book_new();
-  const filasPlantilla = [
-    {
-      'N°': 1,
-      DNI: '74890597',
-      Apellidos: 'Rojas Mendoza',
-      Nombres: 'María Elena',
-      Nombre_Apoderado: 'Carlos Rojas Pérez',
-      Celular_Apoderado: '964112233'
-    }
-  ];
-  for (let i = 2; i <= 40; i++) {
+  const filasPlantilla = [];
+  for (let i = 1; i <= 40; i++) {
     filasPlantilla.push({
       'N°': i,
       DNI: '',
@@ -1191,6 +1461,19 @@ $('btn-download-template').addEventListener('click', () => {
     { wch: 20 }
   ];
   XLSX.utils.book_append_sheet(wb, ws, 'Lista_Alumnos');
+
+  const instrucciones = XLSX.utils.aoa_to_sheet([
+    ['Instrucciones para completar la plantilla'],
+    [],
+    ['1. Llena las columnas DNI, Apellidos, Nombres, Nombre_Apoderado y Celular_Apoderado.'],
+    ['2. El DNI debe tener exactamente 8 dígitos y no repetirse.'],
+    ['3. El celular del apoderado debe tener 9 dígitos y empezar con 9.'],
+    ['4. Deja vacías las filas que no uses. No cambies los nombres de las columnas.'],
+    ['5. En la aplicación elige la Sede, el Turno y el Salón destino antes de importar.']
+  ]);
+  instrucciones['!cols'] = [{ wch: 100 }];
+  XLSX.utils.book_append_sheet(wb, instrucciones, 'Instrucciones');
+
   XLSX.writeFile(wb, 'Plantilla_Alumnos_Enumerada_Rockefeller.xlsx');
 });
 
@@ -1199,9 +1482,21 @@ $('bulk-file-input').addEventListener('change', (e) => {
   if (!file) return;
 
   const reader = new FileReader();
+  reader.onerror = () => showToast('No se pudo leer el archivo. Inténtalo nuevamente.');
   reader.onload = (evt) => {
-    const wb = XLSX.read(evt.target.result, { type: 'binary' });
+    let wb;
+    try {
+      wb = XLSX.read(evt.target.result, { type: 'binary' });
+    } catch {
+      showToast('El archivo no es un Excel válido o está dañado.');
+      return;
+    }
+
     const sheet = wb.Sheets[wb.SheetNames[0]];
+    if (!sheet) {
+      showToast('El archivo no contiene hojas de cálculo.');
+      return;
+    }
     const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
 
     let errores = 0;
@@ -1289,43 +1584,75 @@ $('bulk-file-input').addEventListener('change', (e) => {
 });
 
 $('btn-confirm-bulk').addEventListener('click', async () => {
+  if (!verificarConexionOnline()) return;
+
   const btn = $('btn-confirm-bulk');
-  btn.disabled = true;
-  btn.textContent = 'Importando...';
+  const gradoId = $('bulk-grado').value;
 
-  const payload = bulkFilasValidas.map(al => ({
-    sede_id: currentProfile.sede_id,
-    turno: $('bulk-turno').value,
-    grado_id: $('bulk-grado').value,
-    dni: al.dni,
-    nombres: al.nombres,
-    apellidos: al.apellidos,
-    nombre_apoderado: al.nombre_apoderado || '',
-    celular_apoderado: al.celular_apoderado
-  }));
-
-  const { error } = await supabase.from('alumnos').insert(payload);
-
-  btn.textContent = 'Importar Alumnos al Salón';
-  if (error) {
-    alert(error.code === '23505'
-      ? 'Error: Uno o más alumnos del Excel tienen un DNI que ya está registrado en la base de datos.'
-      : 'Error al importar: ' + error.message);
-    btn.disabled = false;
+  if (!gradoId) {
+    alert('Selecciona el salón destino antes de importar.');
+    return;
+  }
+  if (bulkFilasValidas.length === 0) {
+    alert('No hay alumnos válidos para importar.');
     return;
   }
 
-  showToast(`${payload.length} alumnos importados correctamente ✓`);
-  $('bulk-file-input').value = '';
-  $('bulk-preview-box').classList.add('hidden');
-  $('bulk-validation-summary').classList.add('hidden');
+  btn.disabled = true;
+  btn.textContent = 'Importando...';
+
+  try {
+    const dnis = bulkFilasValidas.map(al => al.dni);
+    const { data: existentes, error: errExist } = await supabase
+      .from('alumnos')
+      .select('dni')
+      .in('dni', dnis);
+
+    if (errExist) throw new Error(errExist.message);
+
+    if ((existentes || []).length > 0) {
+      alert('Estos DNI ya están registrados en el sistema:\n' +
+        existentes.map(x => x.dni).join(', '));
+      return;
+    }
+
+    const payload = bulkFilasValidas.map(al => ({
+      sede_id: currentProfile.sede_id,
+      turno: $('bulk-turno').value,
+      grado_id: gradoId,
+      dni: al.dni,
+      nombres: al.nombres,
+      apellidos: al.apellidos,
+      nombre_apoderado: al.nombre_apoderado || '',
+      celular_apoderado: al.celular_apoderado
+    }));
+
+    const { error } = await supabase.from('alumnos').insert(payload);
+    if (error) {
+      alert(error.code === '23505'
+        ? 'Error: Uno o más alumnos del Excel tienen un DNI que ya está registrado en la base de datos.'
+        : 'Error al importar: ' + error.message);
+      return;
+    }
+
+    showToast(`${payload.length} alumnos importados correctamente ✓`);
+    bulkFilasValidas = [];
+    $('bulk-file-input').value = '';
+    $('bulk-preview-box').classList.add('hidden');
+    $('bulk-validation-summary').classList.add('hidden');
+  } catch (err) {
+    alert('Error al importar: ' + (err?.message || err));
+  } finally {
+    btn.textContent = 'Importar Alumnos al Salón';
+    btn.disabled = $('bulk-preview-box').classList.contains('hidden');
+  }
 });
 
 // ============================================================================
 // 5. VISTA DIRECTOR (ADMIN) Y COORDINADOR: CONSOLIDADO + DETALLE POR ALUMNO
 // ============================================================================
 async function initVistaAdminResumen() {
-  $('admin-fecha').value = fechaHoyPeru();
+  if (!$('admin-fecha').value) $('admin-fecha').value = fechaHoyPeru();
   const sedeSel = $('admin-sede');
 
   if (currentProfile.rol === 'coordinador') {
@@ -1349,7 +1676,11 @@ async function initVistaAdminResumen() {
 async function cargarAdminResumen() {
   const sede = currentProfile.rol === 'coordinador' ? currentProfile.sede_id : $('admin-sede').value;
   const turno = $('admin-turno').value;
-  const fecha = $('admin-fecha').value;
+  let fecha = $('admin-fecha').value;
+  if (!fecha) {
+    fecha = fechaHoyPeru();
+    $('admin-fecha').value = fecha;
+  }
 
   let qGrados = supabase
     .from('grados')
@@ -1373,10 +1704,18 @@ async function cargarAdminResumen() {
     qAsist = qAsist.eq('turno', turno);
   }
 
-  const [{ data: grados }, { data: asistencias }] = await Promise.all([qGrados, qAsist]);
+  const [resGrados, resAsist] = await Promise.all([qGrados, qAsist]);
+
+  if (resGrados.error || resAsist.error) {
+    showToast('No se pudo cargar el resumen: ' + (resGrados.error || resAsist.error).message);
+    return;
+  }
+
+  const grados = resGrados.data || [];
+  const asistencias = resAsist.data || [];
 
   let totP = 0, totF = 0, totFJ = 0;
-  (asistencias || []).forEach(a => {
+  asistencias.forEach(a => {
     if (a.estado === 'presente') totP++;
     else if (a.estado === 'falta') totF++;
     else if (a.estado === 'falta_justificada') totFJ++;
@@ -1387,8 +1726,8 @@ async function cargarAdminResumen() {
   $('kpi-faltas').textContent = totF;
   $('kpi-justificadas').textContent = totFJ;
 
-  adminResumenActual = (grados || []).map(g => {
-    const delSalon = (asistencias || []).filter(a => a.grado_id === g.id);
+  adminResumenActual = grados.map(g => {
+    const delSalon = asistencias.filter(a => a.grado_id === g.id);
     return {
       grado_id: g.id,
       sede_id: g.sede_id,
@@ -1400,6 +1739,12 @@ async function cargarAdminResumen() {
       justificadas: delSalon.filter(a => a.estado === 'falta_justificada').length
     };
   });
+
+  if (adminResumenActual.length === 0) {
+    $('admin-resumen-tbody').innerHTML =
+      '<tr><td colspan="8" class="empty-cell">No hay salones para los filtros seleccionados.</td></tr>';
+    return;
+  }
 
   $('admin-resumen-tbody').innerHTML = adminResumenActual.map(r => `
     <tr>
@@ -1428,7 +1773,7 @@ async function abrirDetalleAlumnosSalon(gradoId) {
   const fecha = $('admin-fecha').value;
   if (!infoSalon) return;
 
-  const [{ data: alumnos }, { data: asistencias }] = await Promise.all([
+  const [resAlumnos, resAsistencias] = await Promise.all([
     supabase
       .from('alumnos')
       .select('*')
@@ -1442,6 +1787,14 @@ async function abrirDetalleAlumnosSalon(gradoId) {
       .eq('grado_id', gradoId)
       .eq('fecha', fecha)
   ]);
+
+  if (resAlumnos.error || resAsistencias.error) {
+    showToast('No se pudo cargar el detalle: ' + (resAlumnos.error || resAsistencias.error).message);
+    return;
+  }
+
+  const alumnos = resAlumnos.data || [];
+  const asistencias = resAsistencias.data || [];
 
   const mapAsist = {};
   (asistencias || []).forEach(a => { mapAsist[a.alumno_id] = a; });
@@ -1467,7 +1820,7 @@ async function abrirDetalleAlumnosSalon(gradoId) {
     alumnos: listaCompleta
   };
 
-  $('detalle-salon-titulo').textContent = `${SEDES_NOMBRES[infoSalon.sede_id]} • ${infoSalon.grado_nombre} (${infoSalon.turno})`;
+  $('detalle-salon-titulo').textContent = `${SEDES_NOMBRES[infoSalon.sede_id] || infoSalon.sede_id} • ${infoSalon.grado_nombre} (${infoSalon.turno})`;
   $('detalle-salon-subtitulo').textContent = `Fecha: ${formatearFechaLatam(fecha)} | Tutor(es): ${infoSalon.tutor_nombre}`;
   $('detalle-filtro-estado').value = 'TODOS';
   renderTablaDetalleSalon();
@@ -1513,25 +1866,41 @@ $('detalle-filtro-estado').addEventListener('change', renderTablaDetalleSalon);
 
 $('btn-detalle-ver-pdf').addEventListener('click', async () => {
   if (!detalleSalonActual) return;
-  await generarPdfSalon({
-    sedeId: detalleSalonActual.sede_id,
-    turno: detalleSalonActual.turno,
-    gradoNombre: detalleSalonActual.grado_nombre,
-    fecha: detalleSalonActual.fecha,
-    tutorNombre: detalleSalonActual.tutor_nombre,
-    filas: detalleSalonActual.alumnos,
-    onPreview: abrirVisorPdf
-  });
+  if (!detalleSalonActual.alumnos || detalleSalonActual.alumnos.length === 0) {
+    alert('Este salón no tiene alumnos para incluir en el PDF.');
+    return;
+  }
+  try {
+    await generarPdfSalon({
+      sedeId: detalleSalonActual.sede_id,
+      turno: detalleSalonActual.turno,
+      gradoNombre: detalleSalonActual.grado_nombre,
+      fecha: detalleSalonActual.fecha,
+      tutorNombre: detalleSalonActual.tutor_nombre,
+      filas: detalleSalonActual.alumnos,
+      onPreview: abrirVisorPdf
+    });
+  } catch (err) {
+    alert('No se pudo generar el PDF: ' + (err?.message || err));
+  }
 });
 
 $('btn-admin-pdf').addEventListener('click', async () => {
   const sede = currentProfile.rol === 'coordinador' ? currentProfile.sede_id : $('admin-sede').value;
-  await generarPdfAdminConsolidado({
-    sedeFiltro: sede,
-    fecha: $('admin-fecha').value,
-    filas: adminResumenActual,
-    onPreview: abrirVisorPdf
-  });
+  if (adminResumenActual.length === 0) {
+    alert('No hay datos para exportar. Verifica la fecha y los filtros.');
+    return;
+  }
+  try {
+    await generarPdfAdminConsolidado({
+      sedeFiltro: sede,
+      fecha: $('admin-fecha').value,
+      filas: adminResumenActual,
+      onPreview: abrirVisorPdf
+    });
+  } catch (err) {
+    alert('No se pudo generar el PDF: ' + (err?.message || err));
+  }
 });
 
 $('btn-admin-pdf-detallado').addEventListener('click', async () => {
@@ -1560,7 +1929,15 @@ $('btn-admin-pdf-detallado').addEventListener('click', async () => {
     qAsist = qAsist.eq('turno', turno);
   }
 
-  const [{ data: alumnos }, { data: asistencias }] = await Promise.all([qAlumnos, qAsist]);
+  const [resAlumnos, resAsistencias] = await Promise.all([qAlumnos, qAsist]);
+
+  if (resAlumnos.error || resAsistencias.error) {
+    alert('No se pudo cargar la información: ' + (resAlumnos.error || resAsistencias.error).message);
+    return;
+  }
+
+  const alumnos = resAlumnos.data || [];
+  const asistencias = resAsistencias.data || [];
   const mapAsist = {};
   (asistencias || []).forEach(a => { mapAsist[a.alumno_id] = a; });
 
@@ -1586,12 +1963,21 @@ $('btn-admin-pdf-detallado').addEventListener('click', async () => {
     })
     .filter(b => b.alumnos.length > 0);
 
-  await generarPdfDetalladoSedes({
-    sedeFiltro: sede,
-    fecha,
-    bloquesSalones,
-    onPreview: abrirVisorPdf
-  });
+  if (bloquesSalones.length === 0) {
+    alert('No hay alumnos para exportar con los filtros seleccionados.');
+    return;
+  }
+
+  try {
+    await generarPdfDetalladoSedes({
+      sedeFiltro: sede,
+      fecha,
+      bloquesSalones,
+      onPreview: abrirVisorPdf
+    });
+  } catch (err) {
+    alert('No se pudo generar el PDF: ' + (err?.message || err));
+  }
 });
 
 $('btn-admin-export-excel').addEventListener('click', async () => {
@@ -1609,11 +1995,19 @@ $('btn-admin-export-excel').addEventListener('click', async () => {
     qAs = qAs.eq('sede_id', sedeFiltro);
   }
 
-  const [{ data: alumnos }, { data: asistencias }] = await Promise.all([qAl, qAs]);
+  const [resAl, resAs] = await Promise.all([qAl, qAs]);
+
+  if (resAl.error || resAs.error) {
+    alert('No se pudo generar el respaldo: ' + (resAl.error || resAs.error).message);
+    return;
+  }
+
+  const alumnos = resAl.data || [];
+  const asistencias = resAs.data || [];
 
   const wb = XLSX.utils.book_new();
   const wsAl = XLSX.utils.json_to_sheet((alumnos || []).map(a => ({
-    Sede: SEDES_NOMBRES[a.sede_id],
+    Sede: SEDES_NOMBRES[a.sede_id] || a.sede_id,
     Turno: a.turno,
     Salon: a.grados?.nombre || '',
     DNI: a.dni || '',
@@ -1625,7 +2019,7 @@ $('btn-admin-export-excel').addEventListener('click', async () => {
   })));
   const wsAs = XLSX.utils.json_to_sheet((asistencias || []).map(x => ({
     Fecha: x.fecha,
-    Sede: SEDES_NOMBRES[x.sede_id],
+    Sede: SEDES_NOMBRES[x.sede_id] || x.sede_id,
     Turno: x.turno,
     Salon: x.grados?.nombre || '',
     DNI: x.alumnos?.dni || '',
@@ -1667,12 +2061,26 @@ async function cargarTablaSalonesAdmin() {
   const sede = currentProfile.rol === 'coordinador' ? currentProfile.sede_id : $('salones-filter-sede').value;
   const turno = $('salones-filter-turno').value;
 
-  const [{ data: grados }, { data: tutores }] = await Promise.all([
+  const [resGrados, resTutores] = await Promise.all([
     supabase.from('grados').select('*').eq('sede_id', sede).eq('turno', turno).order('nivel').order('nombre'),
     supabase.from('perfiles').select('*').eq('sede_id', sede).eq('rol', 'tutor').eq('activo', true)
   ]);
 
-  $('admin-salones-tbody').innerHTML = (grados || []).map(g => {
+  if (resGrados.error || resTutores.error) {
+    showToast('No se pudieron cargar los salones: ' + (resGrados.error || resTutores.error).message);
+    return;
+  }
+
+  const grados = resGrados.data || [];
+  const tutores = resTutores.data || [];
+
+  if (grados.length === 0) {
+    $('admin-salones-tbody').innerHTML =
+      '<tr><td colspan="5" class="empty-cell">No hay salones para esta sede y turno. Puedes crear uno con el botón de arriba.</td></tr>';
+    return;
+  }
+
+  $('admin-salones-tbody').innerHTML = grados.map(g => {
     const opts1 = '<option value="">-- Sin tutor asignado --</option>' +
       (tutores || []).map(t => `<option value="${t.id}" ${g.tutor_id === t.id ? 'selected' : ''}>${escapeHtml(t.nombres)} ${escapeHtml(t.apellidos)}</option>`).join('');
 
@@ -1692,6 +2100,7 @@ async function cargarTablaSalonesAdmin() {
 
   $('admin-salones-tbody').querySelectorAll('[data-save-grado]').forEach(btn => {
     btn.addEventListener('click', async () => {
+      if (!verificarConexionOnline()) return;
       const id = btn.dataset.saveGrado;
       const tutorId1 = $(`sel-tutor1-${id}`).value || null;
       const tutorId2 = $(`sel-tutor2-${id}`).value || null;
@@ -1701,13 +2110,20 @@ async function cargarTablaSalonesAdmin() {
         return;
       }
 
-      const { error } = await supabase
-        .from('grados')
-        .update({ tutor_id: tutorId1, tutor_id_2: tutorId2 })
-        .eq('id', id);
+      btn.disabled = true;
+      try {
+        const { error } = await supabase
+          .from('grados')
+          .update({ tutor_id: tutorId1, tutor_id_2: tutorId2 })
+          .eq('id', id);
 
-      if (error) alert(error.message);
-      else showToast('Tutor(es) asignado(s) al salón ✓');
+        if (error) throw new Error(error.message);
+        showToast('Tutor(es) asignado(s) al salón ✓');
+      } catch (err) {
+        alert('No se pudo guardar la asignación: ' + (err?.message || err));
+      } finally {
+        btn.disabled = false;
+      }
     });
   });
 }
@@ -1725,22 +2141,43 @@ $('btn-open-new-grado').addEventListener('click', () => {
 
 $('form-new-grado').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const sedeVal = currentProfile.rol === 'coordinador' ? currentProfile.sede_id : $('ng-sede').value;
-  const { error } = await supabase.from('grados').insert({
-    sede_id: sedeVal,
-    turno: $('ng-turno').value,
-    nivel: $('ng-nivel').value,
-    nombre: $('ng-nombre').value.trim()
-  });
+  if (!verificarConexionOnline()) return;
 
-  if (error) {
-    alert('Error al crear salón: ' + error.message);
+  const btn = e.submitter;
+  if (btn) btn.disabled = true;
+
+  const sedeVal = currentProfile.rol === 'coordinador' ? currentProfile.sede_id : $('ng-sede').value;
+  const nombre = $('ng-nombre').value.trim();
+
+  if (!sedeVal) {
+    alert('Selecciona una sede.');
+    if (btn) btn.disabled = false;
+    return;
+  }
+  if (nombre.length < 2) {
+    alert('Escribe el nombre del salón.');
+    if (btn) btn.disabled = false;
     return;
   }
 
-  $('modal-new-grado').classList.add('hidden');
-  showToast('Salón creado correctamente ✓');
-  await cargarTablaSalonesAdmin();
+  try {
+    const { error } = await supabase.from('grados').insert({
+      sede_id: sedeVal,
+      turno: $('ng-turno').value,
+      nivel: $('ng-nivel').value,
+      nombre
+    });
+
+    if (error) throw new Error(error.message);
+
+    $('modal-new-grado').classList.add('hidden');
+    showToast('Salón creado correctamente ✓');
+    await cargarTablaSalonesAdmin();
+  } catch (err) {
+    alert('Error al crear salón: ' + (err?.message || err));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 });
 
 // ============================================================================
@@ -1749,11 +2186,16 @@ $('form-new-grado').addEventListener('submit', async (e) => {
 let perfilesCache = [];
 
 async function initVistaAdminUsuarios() {
-  const { data: perfiles } = await supabase
+  const { data: perfiles, error } = await supabase
     .from('perfiles')
     .select('*')
     .order('rol')
     .order('sede_id');
+
+  if (error) {
+    showToast('No se pudo cargar el personal: ' + error.message);
+    return;
+  }
 
   perfilesCache = perfiles || [];
 
@@ -1795,36 +2237,49 @@ async function initVistaAdminUsuarios() {
 
   $('admin-usuarios-tbody').querySelectorAll('[data-toggle-user]').forEach(btn => {
     btn.addEventListener('click', async () => {
+      if (!verificarConexionOnline()) return;
       const id = btn.dataset.toggleUser;
       const nuevoEstado = btn.dataset.activo !== 'true';
-      await supabase.from('perfiles').update({ activo: nuevoEstado }).eq('id', id);
-      showToast('Estado actualizado ✓');
-      await initVistaAdminUsuarios();
+      btn.disabled = true;
+      try {
+        const { error } = await supabase.from('perfiles').update({ activo: nuevoEstado }).eq('id', id);
+        if (error) throw new Error(error.message);
+        showToast('Estado actualizado ✓');
+        await initVistaAdminUsuarios();
+      } catch (err) {
+        alert('No se pudo actualizar el estado: ' + (err?.message || err));
+        btn.disabled = false;
+      }
     });
   });
 
   $('admin-usuarios-tbody').querySelectorAll('[data-delete-user]').forEach(btn => {
     btn.addEventListener('click', async () => {
+      if (!verificarConexionOnline()) return;
       const id = btn.dataset.deleteUser;
       const nombre = btn.dataset.deleteName;
       if (!confirm(`¿Seguro que deseas ELIMINAR permanentemente a "${nombre}" del sistema? Esta acción revocará su acceso de inmediato.`)) {
         return;
       }
 
-      const { error } = await supabase.rpc('eliminar_personal', { p_user_id: id });
-      if (error) {
-        alert('Error al eliminar personal: ' + error.message);
-        return;
-      }
+      btn.disabled = true;
+      try {
+        const { error } = await supabase.rpc('eliminar_personal', { p_user_id: id });
+        if (error) throw new Error(error.message);
 
-      showToast(`Personal "${nombre}" eliminado del sistema ✓`);
-      await initVistaAdminUsuarios();
+        showToast(`Personal "${nombre}" eliminado del sistema ✓`);
+        await initVistaAdminUsuarios();
+      } catch (err) {
+        alert('Error al eliminar personal: ' + (err?.message || err));
+        btn.disabled = false;
+      }
     });
   });
 }
 
 $('form-edit-user')?.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!verificarConexionOnline()) return;
   const errBox = $('eu-error');
   errBox.classList.add('hidden');
 
@@ -1838,26 +2293,31 @@ $('form-edit-user')?.addEventListener('submit', async (e) => {
   const btn = $('btn-save-edit-user');
   btn.disabled = true;
 
-  const { error } = await supabase.rpc('admin_actualizar_personal', {
-    p_user_id: $('eu-id').value,
-    p_nombres: $('eu-nombres').value.trim(),
-    p_apellidos: $('eu-apellidos').value.trim(),
-    p_rol: $('eu-rol').value,
-    p_sede_id: $('eu-sede').value,
-    p_nueva_password: nuevaPass || null
-  });
+  try {
+    const { error } = await supabase.rpc('admin_actualizar_personal', {
+      p_user_id: $('eu-id').value,
+      p_nombres: $('eu-nombres').value.trim(),
+      p_apellidos: $('eu-apellidos').value.trim(),
+      p_rol: $('eu-rol').value,
+      p_sede_id: $('eu-sede').value,
+      p_nueva_password: nuevaPass || null
+    });
 
-  btn.disabled = false;
+    if (error) {
+      errBox.textContent = error.message;
+      errBox.classList.remove('hidden');
+      return;
+    }
 
-  if (error) {
-    errBox.textContent = error.message;
+    $('modal-edit-user').classList.add('hidden');
+    showToast('Datos del personal actualizados ✓');
+    await initVistaAdminUsuarios();
+  } catch (err) {
+    errBox.textContent = 'No se pudo actualizar: ' + (err?.message || err);
     errBox.classList.remove('hidden');
-    return;
+  } finally {
+    btn.disabled = false;
   }
-
-  $('modal-edit-user').classList.add('hidden');
-  showToast('Datos del personal actualizados ✓');
-  await initVistaAdminUsuarios();
 });
 
 $('btn-open-new-user').addEventListener('click', () => {
@@ -1869,45 +2329,83 @@ $('btn-open-new-user').addEventListener('click', () => {
 
 $('form-new-user').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!verificarConexionOnline()) return;
+
   const btn = $('btn-submit-user');
   const errBox = $('nu-error');
   errBox.classList.add('hidden');
-  btn.disabled = true;
 
   const email = $('nu-email').value.trim();
   const password = $('nu-password').value;
   const nombres = $('nu-nombres').value.trim();
   const apellidos = $('nu-apellidos').value.trim();
   const rol = $('nu-rol').value;
-  const sede_id = $('nu-sede').value;
+  const sede_id = rol === 'admin' ? null : $('nu-sede').value;
 
-  const { data: authData, error: authErr } = await supabaseAdminAuth.auth.signUp({ email, password });
-
-  if (authErr || !authData?.user) {
-    errBox.textContent = authErr?.message || 'No se pudo registrar el correo.';
+  if (!email || !password || !nombres || !apellidos) {
+    errBox.textContent = 'Completa todos los campos obligatorios.';
     errBox.classList.remove('hidden');
+    return;
+  }
+  if (password.length < 6) {
+    errBox.textContent = 'La contraseña debe tener al menos 6 caracteres.';
+    errBox.classList.remove('hidden');
+    return;
+  }
+  if (rol !== 'admin' && !sede_id) {
+    errBox.textContent = 'Selecciona una sede para este usuario.';
+    errBox.classList.remove('hidden');
+    return;
+  }
+
+  btn.disabled = true;
+
+  try {
+    // Los metadatos permiten que el trigger de la base cree el perfil
+    // automáticamente, incluso si el insert desde el navegador falla.
+    const { data: authData, error: authErr } = await supabaseAdminAuth.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { nombres, apellidos, rol, sede_id }
+      }
+    });
+
+    if (authErr || !authData?.user) {
+      throw new Error(authErr?.message || 'No se pudo registrar el correo.');
+    }
+
+    // Supabase puede devolver un usuario "obfuscado" (sin identidades) si el
+    // correo ya existe y la confirmación por email está activada.
+    if (Array.isArray(authData.user.identities) && authData.user.identities.length === 0) {
+      throw new Error('Ese correo ya está registrado. Usa la opción de recuperar contraseña o edita el usuario existente.');
+    }
+
+    // Respaldo: si el trigger no está instalado, el admin crea/actualiza el perfil.
+    const { error: perfErr } = await supabase
+      .from('perfiles')
+      .upsert(
+        { id: authData.user.id, nombres, apellidos, rol, sede_id, activo: true },
+        { onConflict: 'id' }
+      );
+
+    if (perfErr) {
+      throw new Error(
+        `La cuenta de acceso fue creada, pero no se pudo guardar el perfil (${perfErr.message}). ` +
+        'Revisa Authentication > Users: si la cuenta aparece sin perfil, elimínala y vuelve a intentarlo, ' +
+        'o ejecuta sql/actualizacion_v5.sql para habilitar la creación automática.'
+      );
+    }
+
+    $('modal-new-user').classList.add('hidden');
+    showToast('Usuario creado y asignado correctamente ✓');
+    await initVistaAdminUsuarios();
+  } catch (err) {
+    errBox.textContent = err?.message || String(err);
+    errBox.classList.remove('hidden');
+  } finally {
     btn.disabled = false;
-    return;
   }
-
-  const { error: perfErr } = await supabase.from('perfiles').insert({
-    id: authData.user.id,
-    nombres,
-    apellidos,
-    rol,
-    sede_id
-  });
-
-  btn.disabled = false;
-  if (perfErr) {
-    errBox.textContent = 'Error al asignar perfil: ' + perfErr.message;
-    errBox.classList.remove('hidden');
-    return;
-  }
-
-  $('modal-new-user').classList.add('hidden');
-  showToast('Usuario creado y asignado correctamente ✓');
-  await initVistaAdminUsuarios();
 });
 
 // ============================================================================
@@ -1962,6 +2460,13 @@ $('btn-ciclo-respaldo')?.addEventListener('click', async () => {
 
     XLSX.utils.book_append_sheet(wb, wsAl, 'Alumnos');
     XLSX.utils.book_append_sheet(wb, wsAs, 'Asistencias');
+
+    // Incluye boletas, pagos, entregas y anulaciones. No elimina ni reinicia nada.
+    await agregarHojasFinancieras(wb, {
+      etiqueta: `Cierre de ciclo ${fechaHoyPeru()}`,
+      perfil: currentProfile
+    });
+
     XLSX.writeFile(wb, `Cierre_Ciclo_Rockefeller_${fechaHoyPeru()}.xlsx`);
 
     showToast('Respaldo descargado ✓ Ya puedes cerrar el ciclo.');
@@ -1982,7 +2487,9 @@ $('btn-ciclo-cerrar')?.addEventListener('click', async () => {
   if (currentProfile?.rol !== 'admin') return;
 
   const confirmacion = prompt(
-    'ATENCIÓN: Se eliminarán todos los salones, alumnos y asistencias de las 3 sedes (el personal se mantiene intacto).\n\nEscribe CERRAR en mayúsculas para confirmar:'
+    'ATENCIÓN: Se eliminarán todos los alumnos y registros de asistencia de las 3 sedes. ' +
+    'Los salones, la asignación de tutores y el personal se conservan.\n\n' +
+    'Descarga el respaldo Excel antes de continuar. Escribe CERRAR en mayúsculas para confirmar:'
   );
 
   if (confirmacion !== 'CERRAR') {
@@ -1999,7 +2506,7 @@ $('btn-ciclo-cerrar')?.addEventListener('click', async () => {
   if (error) {
     alert('Error al cerrar ciclo: ' + error.message);
     btnCerrar.disabled = false;
-    btnCerrar.textContent = '2. Cerrar Ciclo y Limpiar Datos';
+    btnCerrar.textContent = '2. Cerrar Ciclo y Eliminar Alumnos/Asistencias';
     return;
   }
 
@@ -2009,7 +2516,11 @@ $('btn-ciclo-cerrar')?.addEventListener('click', async () => {
 
 // CIERRE DE MODALES Y SERVICE WORKER
 document.querySelectorAll('[data-close]').forEach(btn => {
-  btn.addEventListener('click', () => $(btn.dataset.close).classList.add('hidden'));
+  btn.addEventListener('click', () => {
+    const id = btn.dataset.close;
+    if (id === 'modal-pdf-viewer') cerrarVisorPdf();
+    else $(id)?.classList.add('hidden');
+  });
 });
 
 if ('serviceWorker' in navigator) {

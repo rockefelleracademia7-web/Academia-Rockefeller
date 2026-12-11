@@ -35,6 +35,13 @@ export const SEDES_NOMBRES = {
   acolla: 'Acolla'
 };
 
+// Contactos de soporte técnico. Se usan en la pantalla de login y en el pie de la app.
+export const SOPORTE_CONTACTOS = [
+  { nombre: 'Aylin Yap', telefono: '990444899' },
+  { nombre: 'Nayara Yap', telefono: '953316562' },
+  { nombre: 'Hirokito Kato', telefono: '961005126' }
+];
+
 export function formatearTutoresSalon(grado) {
   const lista = [];
   if (grado?.tutor) {
@@ -57,6 +64,9 @@ export function fechaHoyPeru() {
 
 export function formatearFechaLatam(fechaISO) {
   if (!fechaISO) return '';
-  const [anio, mes, dia] = fechaISO.split('-');
+  // Acepta "YYYY-MM-DD" y tambien timestamps ("YYYY-MM-DDTHH:mm:ss...").
+  const texto = String(fechaISO).split('T')[0];
+  const [anio, mes, dia] = texto.split('-');
+  if (!anio || !mes || !dia) return String(fechaISO);
   return `${dia}/${mes}/${anio}`;
 }

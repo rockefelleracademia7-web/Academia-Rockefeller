@@ -1,4 +1,9 @@
 -- ============================================================================
+-- HISTORICO - NO EJECUTAR SOBRE UNA BASE YA CREADA.
+-- Para bases existentes usa sql/actualizacion_v5.sql (parche vigente).
+-- ============================================================================
+
+-- ============================================================================
 -- ACTUALIZACIÓN V4 - ACADEMIA ROCKEFELLER (JAUJA, HUANCAYO, ACOLLA)
 -- Ejecutar en Supabase -> SQL Editor -> Run
 -- ============================================================================

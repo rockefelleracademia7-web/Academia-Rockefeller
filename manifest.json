@@ -3,12 +3,14 @@
   "name": "Academia Rockefeller - Asistencia",
   "short_name": "Asistencia AR",
   "description": "Sistema institucional de registro de asistencia de alumnos - Academia Rockefeller",
+  "lang": "es",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#0b1f4d",
   "theme_color": "#0b1f4d",
+  "categories": ["education", "productivity"],
   "icons": [
     {
       "src": "./img/icon-192.png",

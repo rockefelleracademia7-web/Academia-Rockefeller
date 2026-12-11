@@ -469,7 +469,6 @@ select:disabled {
 .kpi-amber .kpi-value { color: var(--amber); }
 
 /* MODALES Y VISOR PDF */
-/* MODALES Y VISOR PDF */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -733,4 +732,189 @@ select:disabled {
   max-height: 90dvh !important;
   overflow-y: auto !important;
   -webkit-overflow-scrolling: touch !important;
+}
+
+/* ============================================================================
+   MÓDULO DE PAGOS, BOLETAS Y CONTROL FINANCIERO
+   ============================================================================ */
+.text-right { text-align: right; }
+
+.pagos-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pagos-subtab {
+  border: 1px solid var(--border);
+  background: var(--white);
+  color: var(--navy);
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 0.85rem;
+  padding: 9px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pagos-subtab:hover { border-color: var(--gold); }
+
+.pagos-subtab.active {
+  background: var(--navy);
+  border-color: var(--navy);
+  color: var(--white);
+}
+
+.pagos-panel.hidden,
+.fin-panel.hidden { display: none !important; }
+
+.acciones-tabla {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fin-aprobacion {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 14px;
+  background: #fbfcfe;
+}
+
+.fin-aprobacion-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+#modal-pagos-dinamico .modal-box {
+  width: 100%;
+  max-width: 560px;
+}
+
+.tarifa-base,
+.tarifa-ambos,
+.pe-monto {
+  max-width: 100%;
+}
+
+@media (max-width: 640px) {
+  .pagos-subtab { padding: 8px 12px; font-size: 0.8rem; }
+  .fin-aprobacion { padding: 10px; }
+  #pe-tbody input[type="number"] { width: 80px; }
+}
+
+/* SOPORTE TÉCNICO */
+.login-support-link {
+  margin-top: 10px;
+  background: none;
+  border: none;
+  color: var(--navy);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.login-soporte-hint {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-weight: 600;
+  margin: -4px 0 12px;
+}
+
+.link-soporte {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--navy);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.app-footer {
+  border-top: 1px solid var(--border);
+  background: var(--white);
+  padding: 14px 16px;
+}
+
+.app-footer-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.soporte-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.soporte-card {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.soporte-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: var(--navy);
+  color: var(--gold);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 1.1rem;
+  margin-bottom: 2px;
+}
+
+.soporte-nombre {
+  color: var(--navy);
+  font-size: 0.92rem;
+}
+
+.soporte-numero {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.soporte-acciones {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 6px;
+}
+
+@media (max-width: 700px) {
+  .soporte-grid { grid-template-columns: 1fr; }
 }

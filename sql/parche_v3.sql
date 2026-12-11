@@ -1,3 +1,9 @@
+/* ============================================================================
+   HISTORICO - NO EJECUTAR SOBRE UNA BASE YA CREADA.
+   Este script redefine eliminar_personal sin las protecciones posteriores.
+   Para bases existentes usa sql/actualizacion_v5.sql (parche vigente).
+   ============================================================================ */
+
 /* EJECUTAR ESTE SCRIPT EN SUPABASE -> SQL EDITOR PARA ACTUALIZAR A LA VERSIÓN 3 */
 
 -- 1. Agregar soporte para el rol 'coordinador' en perfiles

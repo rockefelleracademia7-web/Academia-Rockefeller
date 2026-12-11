@@ -1,17 +1,16 @@
-const CACHE_NAME = 'rockefeller-asistencia-v5';
+const CACHE_NAME = 'rockefeller-asistencia-v10';
 const LOCAL_ASSETS = [
   './',
   './index.html',
   './css/styles.css',
   './js/config.js',
   './js/pdf.js',
+  './js/pagos.js',
   './js/app.js',
   './manifest.json',
   './img/banner.jpg',
-  './img/banner.png',
-  './img/logo.jpg',
   './img/icon-192.png',
-  './img/icon-512.png'
+  './img/icon-512.jpg'
 ];
 
 const CDN_ASSETS = [
@@ -26,7 +25,14 @@ const CDN_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      await cache.addAll(LOCAL_ASSETS);
+      // cache.addAll() aborta todo si un archivo falta; aquí se guarda lo que exista.
+      await Promise.allSettled(
+        LOCAL_ASSETS.map((url) =>
+          fetch(url, { cache: 'no-cache' })
+            .then((res) => (res.ok ? cache.put(url, res) : null))
+            .catch(() => {})
+        )
+      );
       await Promise.allSettled(
         CDN_ASSETS.map((url) =>
           fetch(url, { mode: 'cors' })

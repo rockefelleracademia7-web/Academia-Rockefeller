@@ -1,3 +1,8 @@
+/* ============================================================================
+   HISTORICO - NO EJECUTAR SOBRE UNA BASE YA CREADA.
+   Para bases existentes usa sql/actualizacion_v5.sql (parche vigente).
+   ============================================================================ */
+
 /* BASE DE DATOS COMPLETA V3: SISTEMA DE ASISTENCIA - ACADEMIA ROCKEFELLER */
 
 -- 1. TABLA DE SEDES
