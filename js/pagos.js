@@ -18,6 +18,7 @@ let catalogos = {
 let historialCache = [];
 let finanzasCache = [];
 let entregaCache = [];
+let devolucionesCache = [];
 let solicitudesPendientes = new Set();
 let historialCompleto = true;
 let pendientesCompleto = true;
@@ -181,7 +182,7 @@ async function cargarCatalogos() {
       .order('nombre'),
     supabase
       .from('alumnos')
-      .select('id,sede_id,grado_id,turno,nombres,apellidos,nombre_apoderado,celular_apoderado,activo')
+      .select('id,sede_id,grado_id,grado_id_2,turno,nombres,apellidos,nombre_apoderado,celular_apoderado,activo')
       .eq('activo', true)
       .order('apellidos')
       .order('nombres'),
@@ -239,7 +240,10 @@ function llenarAlumnos() {
   if (!select) return;
 
   const gradoId = $('pb-grado')?.value;
-  const alumnos = catalogos.alumnos.filter((a) => a.grado_id === gradoId);
+  // Un alumno de AMBOS turnos pertenece a dos salones y debe aparecer en ambos.
+  const alumnos = catalogos.alumnos.filter(
+    (a) => a.grado_id === gradoId || a.grado_id_2 === gradoId
+  );
 
   llenarSelect(
     select,
@@ -287,10 +291,14 @@ function recalcularTotalesFormulario() {
   if ($('pb-total')) $('pb-total').value = total.toFixed(2);
   if ($('pb-pago') && Number($('pb-pago').value || 0) > total) $('pb-pago').value = total.toFixed(2);
 
-  const cuota1 = $('pb-cuota1');
-  if (cuota1 && !cuota1.value) cuota1.value = total.toFixed(2);
+  const pago = Math.max(0, Number($('pb-pago')?.value || 0));
+  if ($('pb-cuota1')) $('pb-cuota1').value = pago.toFixed(2);
+  if ($('pb-cuota2')) $('pb-cuota2').value = Math.max(0, Number((total - pago).toFixed(2))).toFixed(2);
 }
 
+// Las cuotas no se editan a mano:
+//   Cuota 1 = pago inicial.
+//   Cuota 2 = saldo restante (monto total - pago inicial).
 function actualizarCuotas() {
   const modalidad = $('pb-modalidad')?.value;
   const wrap = $('pb-cuotas-wrap');
@@ -301,10 +309,9 @@ function actualizarCuotas() {
 
   if (dos) {
     const total = Number($('pb-total')?.value || 0);
-    const c1 = $('pb-cuota1');
-    const c2 = $('pb-cuota2');
-    if (c1 && !c1.value) c1.value = total.toFixed(2);
-    if (c2 && !c2.value) c2.value = '0.00';
+    const pago = Math.max(0, Number($('pb-pago')?.value || 0));
+    if ($('pb-cuota1')) $('pb-cuota1').value = pago.toFixed(2);
+    if ($('pb-cuota2')) $('pb-cuota2').value = Math.max(0, Number((total - pago).toFixed(2))).toFixed(2);
     if ($('pb-cuota1-fecha') && !$('pb-cuota1-fecha').value) $('pb-cuota1-fecha').value = fechaHoyPeru();
     if ($('pb-cuota2-fecha') && !$('pb-cuota2-fecha').value) {
       const d = new Date(`${fechaHoyPeru()}T12:00:00`);
@@ -345,6 +352,9 @@ function llenarDatosAlumno() {
   if ($('pb-estudiante')) $('pb-estudiante').value = `${alumno.apellidos}, ${alumno.nombres}`;
   if ($('pb-apoderado')) $('pb-apoderado').value = alumno.nombre_apoderado || '';
   if ($('pb-celular')) $('pb-celular').value = alumno.celular_apoderado || '';
+  if (alumno.turno === 'AMBOS' && $('pb-turno')) $('pb-turno').value = 'AMBOS';
+  recalcularTotalesFormulario();
+  actualizarCuotas();
 }
 
 function seleccionarGrado() {
@@ -406,15 +416,17 @@ function leerFormularioBoleta() {
   let cuota2Fecha = null;
 
   if (modalidad === 'Pago en dos cuotas') {
-    cuota1Monto = Number($('pb-cuota1')?.value || 0);
-    cuota2Monto = Number($('pb-cuota2')?.value || 0);
     cuota1Fecha = $('pb-cuota1-fecha')?.value;
     cuota2Fecha = $('pb-cuota2-fecha')?.value;
 
     if (!cuota1Fecha || !cuota2Fecha) throw new Error('Indica las fechas de ambas cuotas.');
-    if (Math.abs((cuota1Monto + cuota2Monto) - total) > 0.01) {
-      throw new Error('La suma de las dos cuotas debe ser igual al monto total.');
-    }
+    if (pago < 50) throw new Error('En el pago en dos cuotas, el pago inicial debe ser mayor o igual a S/ 50.');
+    if (pago >= total) throw new Error('En el pago en dos cuotas, el pago inicial debe ser menor al monto total.');
+
+    // El servidor calcula y valida las cuotas. Aquí se envían los mismos
+    // valores para que la vista previa y la boleta coincidan.
+    cuota1Monto = pago;
+    cuota2Monto = Number((total - pago).toFixed(2));
   }
 
   const boleta = {
@@ -564,6 +576,8 @@ function renderHistorial() {
     if (mes && String(b.periodo_mes || '').slice(0, 7) !== mes) return false;
     if (montoMin > 0 && Number(b.monto_total || 0) < montoMin) return false;
     if (montoMax != null && !Number.isNaN(montoMax) && Number(b.monto_total || 0) > montoMax) return false;
+    // Una boleta anulada no tiene dinero operativo pendiente de entrega.
+    if (entregaFiltro && b.anulada) return false;
     if (entregaFiltro === 'pendiente' && Number(b.pendiente_entrega || 0) <= 0) return false;
     if (entregaFiltro === 'en_solicitud' && Number(b.total_en_solicitud || 0) <= 0) return false;
     if (entregaFiltro === 'entregado' && Number(b.pendiente_entrega || 0) > 0) return false;
@@ -574,7 +588,9 @@ function renderHistorial() {
     tbody.innerHTML = '<tr><td colspan="12" class="empty-cell">No se encontraron boletas con esos filtros.</td></tr>';
   } else {
     tbody.innerHTML = filas.map((b) => {
-      const deuda = Number(b.deuda_calculada ?? b.deuda_pendiente ?? 0);
+      // Las boletas anuladas no generan deuda: se anulan sin impacto financiero.
+      const deuda = b.anulada ? 0 : Number(b.deuda_calculada ?? b.deuda_pendiente ?? 0);
+      const deudaTexto = b.anulada ? '—' : money(deuda);
       const enRevision = solicitudesPendientes.has(b.id);
       const acciones = [
         `<button class="btn btn-sm btn-outline" data-ph-pdf="${b.id}">PDF</button>`
@@ -604,7 +620,7 @@ function renderHistorial() {
           <td>${esc(b.mes_correspondiente || '')}</td>
           <td class="text-right">${money(b.monto_total)}</td>
           <td class="text-right">${money(b.pago_realizado)}</td>
-          <td class="text-right">${money(deuda)}</td>
+          <td class="text-right">${deudaTexto}</td>
           <td><span class="badge ${badgeEstado(b)}">${esc(estadoBoleta(b))}</span></td>
           <td><div class="acciones-tabla">${acciones.join('')}</div></td>
         </tr>
@@ -741,7 +757,8 @@ function abrirModalPago(boleta, cancelarDeuda = false) {
     <form id="form-modal-pago" class="form-stack">
       <div class="form-group">
         <label>Monto a pagar (S/) *</label>
-        <input type="number" id="mp-monto" min="0.01" max="${deuda.toFixed(2)}" step="0.01" value="${cancelarDeuda ? deuda.toFixed(2) : ''}" placeholder="0.00" required />
+        <input type="number" id="mp-monto" min="0.01" max="${deuda.toFixed(2)}" step="0.01" value="${cancelarDeuda ? deuda.toFixed(2) : ''}" placeholder="0.00" ${cancelarDeuda ? 'readonly' : ''} required />
+        ${cancelarDeuda ? '<small class="muted">El monto está fijado a la deuda pendiente. No se puede pagar menos ni más.</small>' : ''}
       </div>
       <div class="form-group">
         <label>Método de pago *</label>
@@ -807,6 +824,9 @@ function abrirModalPago(boleta, cancelarDeuda = false) {
 
     try {
       if (monto <= 0 || monto > deuda) throw new Error('El monto debe ser mayor a 0 y no superar la deuda.');
+      if (cancelarDeuda && Math.abs(monto - deuda) > 0.01) {
+        throw new Error('Para cancelar la deuda, el monto debe ser exactamente la deuda pendiente.');
+      }
       if (metodoPago === 'Yape' && !/^[0-9]{3}$/.test(codigoPago)) throw new Error('El código Yape debe tener 3 dígitos.');
       if (metodoPago === 'Transferencia bancaria' && !/^[0-9]{10}$/.test(codigoPago)) throw new Error('El código de transferencia debe tener 10 dígitos.');
 
@@ -853,7 +873,8 @@ function abrirModalAnulacion(id, directoAdmin) {
       <button type="button" class="modal-close" data-pagos-close>&times;</button>
     </div>
     <p class="muted" style="margin-bottom: 12px;">
-      La boleta no se borra: queda en el historial con estado ANULADA. Si tenía pagos, el dinero cobrado sigue visible en el control de entregas.
+      La boleta no se borra: queda en el historial con estado ANULADA. No suma en recaudado, deuda ni dinero pendiente de entregar.
+      Si tenía pagos, el dinero cobrado se traslada al apartado <strong>Devoluciones</strong> para registrarlo cuando se devuelva al apoderado.
     </p>
     <form id="form-modal-anular" class="form-stack">
       <div class="form-group">
@@ -885,6 +906,7 @@ function abrirModalAnulacion(id, directoAdmin) {
       modal.remove();
       toast(directoAdmin ? 'Boleta anulada.' : 'Solicitud enviada al Administrador.');
       await Promise.all([cargarHistorial(), cargarPendientes(), cargarEntregas()]);
+      if (directoAdmin) await cargarDevoluciones();
     } catch (error) {
       errorBox.textContent = errorMsg(error);
       errorBox.classList.remove('hidden');
@@ -954,21 +976,20 @@ function renderEntregas() {
 
   const propios = entregaCache.filter((p) => p.cobrado_por === ctx.profile?.id);
   if (!propios.length) {
-    tbody.innerHTML = '<tr><td colspan="9" class="empty-cell">No tienes dinero pendiente de entregar.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" class="empty-cell">No tienes dinero pendiente de entregar.</td></tr>';
     if ($('pe-total')) $('pe-total').textContent = money(0);
     return;
   }
 
   tbody.innerHTML = propios.map((p) => `
     <tr>
-      <td><input type="checkbox" class="pe-check" data-pago-id="${p.pago_id}" data-max="${p.por_entregar}" /></td>
-      <td><strong>${esc(p.numero_boleta)}</strong>${p.anulada ? ' <span class="badge badge-red">ANULADA</span>' : ''}</td>
+      <td><input type="checkbox" class="pe-check" data-pago-id="${p.pago_id}" data-por-entregar="${Number(p.por_entregar || 0).toFixed(2)}" /></td>
+      <td><strong>${esc(p.numero_boleta)}</strong></td>
       <td>${esc(p.estudiante_nombre)}</td>
       <td>${esc(formatearFechaLatam(p.fecha_pago))}</td>
       <td class="text-right">${money(p.monto)}</td>
       <td class="text-right">${money(p.monto_entregado)}</td>
-      <td class="text-right">${money(p.por_entregar)}</td>
-      <td><input type="number" class="pe-monto" data-pago-id="${p.pago_id}" min="0" max="${p.por_entregar}" step="0.01" value="${Number(p.por_entregar).toFixed(2)}" style="width: 100px;" /></td>
+      <td class="text-right"><strong>${money(p.por_entregar)}</strong></td>
       <td><span class="badge ${badgeEntrega(p.estado_entrega)}">${esc(etiquetaEntrega(p.estado_entrega))}</span></td>
     </tr>
   `).join('');
@@ -976,14 +997,12 @@ function renderEntregas() {
   const actualizarTotal = () => {
     let total = 0;
     tbody.querySelectorAll('.pe-check:checked').forEach((check) => {
-      const input = tbody.querySelector(`.pe-monto[data-pago-id="${check.dataset.pagoId}"]`);
-      total += Number(input?.value || 0);
+      total += Number(check.dataset.porEntregar || 0);
     });
     if ($('pe-total')) $('pe-total').textContent = money(total);
   };
 
-  tbody.querySelectorAll('.pe-check, .pe-monto').forEach((el) => {
-    el.addEventListener('input', actualizarTotal);
+  tbody.querySelectorAll('.pe-check').forEach((el) => {
     el.addEventListener('change', actualizarTotal);
   });
 
@@ -1058,16 +1077,11 @@ async function solicitarEntrega() {
 
   const items = [];
   tbody.querySelectorAll('.pe-check:checked').forEach((check) => {
-    const input = tbody.querySelector(`.pe-monto[data-pago-id="${check.dataset.pagoId}"]`);
-    const monto = Number(input?.value || 0);
-    const max = Number(check.dataset.max || 0);
-    if (monto > 0) {
-      if (monto > max) throw new Error(`El monto de un pago no puede superar ${money(max)}.`);
-      items.push({ pago_id: check.dataset.pagoId, monto });
-    }
+    const monto = Number(check.dataset.porEntregar || 0);
+    if (monto > 0) items.push({ pago_id: check.dataset.pagoId, monto });
   });
 
-  if (!items.length) throw new Error('Selecciona al menos un pago y un monto mayor a 0.');
+  if (!items.length) throw new Error('Selecciona al menos un pago pendiente de entrega.');
 
   const { error } = await supabase.rpc('solicitar_entrega_dinero', {
     p_items: items,
@@ -1188,6 +1202,7 @@ function renderFormularioPagos() {
           <div class="form-group">
             <label for="pb-pago">Pago inicial (S/)</label>
             <input type="number" id="pb-pago" min="0" step="0.01" value="0" />
+            <small class="muted">En dos cuotas: mínimo S/ 50 y menor al monto total.</small>
           </div>
           <div class="form-group">
             <label for="pb-metodo">Método de pago *</label>
@@ -1212,16 +1227,16 @@ function renderFormularioPagos() {
 
         <div class="filters-grid hidden" id="pb-cuotas-wrap">
           <div class="form-group">
-            <label for="pb-cuota1">Cuota 1 (S/)</label>
-            <input type="number" id="pb-cuota1" min="0" step="0.01" />
+            <label for="pb-cuota1">Cuota 1 (S/) = pago inicial</label>
+            <input type="number" id="pb-cuota1" min="0" step="0.01" readonly />
           </div>
           <div class="form-group">
             <label for="pb-cuota1-fecha">Fecha cuota 1</label>
             <input type="date" id="pb-cuota1-fecha" />
           </div>
           <div class="form-group">
-            <label for="pb-cuota2">Cuota 2 (S/)</label>
-            <input type="number" id="pb-cuota2" min="0" step="0.01" />
+            <label for="pb-cuota2">Cuota 2 (S/) = saldo restante</label>
+            <input type="number" id="pb-cuota2" min="0" step="0.01" readonly />
           </div>
           <div class="form-group">
             <label for="pb-cuota2-fecha">Fecha cuota 2</label>
@@ -1296,13 +1311,13 @@ function renderFormularioPagos() {
       <div id="pagos-panel-entregar" class="pagos-panel hidden">
         <div class="card" style="margin-top: 14px;">
           <div class="card-header-flex">
-            <div><h2>Entregar dinero al dueño</h2><p class="muted">Selecciona los pagos y confirma el monto. Puedes hacer entregas parciales.</p></div>
+            <div><h2>Entregar dinero al dueño</h2><p class="muted">Marca las boletas a entregar. El monto de cada boleta es fijo: es su pendiente exacto.</p></div>
             <button type="button" class="btn btn-outline btn-sm" id="btn-pe-refresh">Actualizar</button>
           </div>
           <div class="table-responsive">
             <table class="data-table">
               <thead>
-                <tr><th></th><th>Boleta</th><th>Estudiante</th><th>Fecha pago</th><th>Monto</th><th>Entregado</th><th>Por entregar</th><th>Monto a entregar</th><th>Estado</th></tr>
+                <tr><th></th><th>Boleta</th><th>Estudiante</th><th>Fecha pago</th><th>Monto</th><th>Entregado</th><th>Por entregar</th><th>Estado</th></tr>
               </thead>
               <tbody id="pe-tbody"></tbody>
             </table>
@@ -1355,15 +1370,19 @@ function renderFormularioPagos() {
     $(id)?.addEventListener('change', recalcularTotalesFormulario);
   });
 
+  $('pb-pago')?.addEventListener('input', () => {
+    recalcularTotalesFormulario();
+    actualizarCuotas();
+  });
+  $('pb-pago')?.addEventListener('change', () => {
+    recalcularTotalesFormulario();
+    actualizarCuotas();
+  });
+
   $('pb-metodo')?.addEventListener('change', actualizarCodigoPago);
   $('pb-modalidad')?.addEventListener('change', () => {
     actualizarCuotas();
     recalcularTotalesFormulario();
-  });
-  $('pb-cuota1')?.addEventListener('input', () => {
-    const total = Number($('pb-total')?.value || 0);
-    const c1 = Number($('pb-cuota1')?.value || 0);
-    if ($('pb-cuota2')) $('pb-cuota2').value = Math.max(0, total - c1).toFixed(2);
   });
 
   $('btn-pb-preview')?.addEventListener('click', previsualizarBoleta);
@@ -1485,7 +1504,8 @@ function renderResumenCards(resumen) {
     ['Entregado y confirmado', money(resumen.total_entregado), 'kpi-green'],
     ['En solicitud', money(resumen.total_en_solicitud), 'kpi-amber'],
     ['Pendiente de entregar', money(resumen.total_pendiente_entrega), 'kpi-amber'],
-    ['Deuda del apoderado', money(resumen.total_deuda), 'kpi-red']
+    ['Deuda del apoderado', money(resumen.total_deuda), 'kpi-red'],
+    ['Por devolver (anuladas)', money(resumen.total_por_devolver), 'kpi-red']
   ];
 
   $('fin-cards').innerHTML = cards.map(([label, value, clase]) => `
@@ -1517,11 +1537,12 @@ function calcularResumenLocal() {
     boletas_pendientes: activas.filter((b) => b.estado_pago !== 'Cancelado').length,
     boletas_anuladas: vigentes.filter((b) => b.anulada).length,
     monto_emitido: activas.reduce((s, b) => s + Number(b.monto_total || 0), 0),
-    total_recaudado: vigentes.reduce((s, b) => s + Number(b.total_pagado || 0), 0),
-    total_entregado: vigentes.reduce((s, b) => s + Number(b.total_entregado || 0), 0),
-    total_en_solicitud: vigentes.reduce((s, b) => s + Number(b.total_en_solicitud || 0), 0),
-    total_pendiente_entrega: vigentes.reduce((s, b) => s + Number(b.pendiente_entrega || 0), 0),
-    total_deuda: activas.reduce((s, b) => s + Number(b.deuda_calculada ?? b.deuda_pendiente ?? 0), 0)
+    total_recaudado: activas.reduce((s, b) => s + Number(b.total_pagado || 0), 0),
+    total_entregado: activas.reduce((s, b) => s + Number(b.total_entregado || 0), 0),
+    total_en_solicitud: activas.reduce((s, b) => s + Number(b.total_en_solicitud || 0), 0),
+    total_pendiente_entrega: activas.reduce((s, b) => s + Number(b.pendiente_entrega || 0), 0),
+    total_deuda: activas.reduce((s, b) => s + Number(b.deuda_calculada ?? b.deuda_pendiente ?? 0), 0),
+    total_por_devolver: devolucionesCache.reduce((s, d) => s + Number(d.pendiente_devolver || 0), 0)
   };
 }
 
@@ -1593,7 +1614,7 @@ function renderFinanzas() {
         <td>${esc(b.mes_correspondiente || '')}</td>
         <td class="text-right">${money(b.monto_total)}</td>
         <td class="text-right">${money(b.total_pagado)}</td>
-        <td class="text-right">${money(b.deuda_calculada ?? b.deuda_pendiente)}</td>
+        <td class="text-right">${b.anulada ? '—' : money(b.deuda_calculada ?? b.deuda_pendiente)}</td>
         <td><span class="badge ${badgeEstado(b)}">${esc(estadoBoleta(b))}</span></td>
         <td>
           <div class="acciones-tabla">
@@ -1790,6 +1811,191 @@ function abrirRechazoEntrega(entregaId) {
   });
 }
 
+// ============================================================================
+// DEVOLUCIONES DE BOLETAS ANULADAS
+// ============================================================================
+function renderDevoluciones() {
+  const tbody = $('fin-devoluciones-tbody');
+  if (!tbody) return;
+
+  const buscar = ($('fin-devoluciones-buscar')?.value || '').toLowerCase().trim();
+  const filas = devolucionesCache.filter((d) => {
+    if (!buscar) return true;
+    return `${d.numero_boleta} ${d.estudiante_nombre} ${d.apoderado_nombre}`.toLowerCase().includes(buscar);
+  });
+
+  const totales = filas.reduce((acc, d) => {
+    acc.cobrado += Number(d.total_cobrado || 0);
+    acc.entregado += Number(d.total_entregado_al_dueno || 0);
+    acc.devuelto += Number(d.total_devuelto || 0);
+    acc.pendiente += Number(d.pendiente_devolver || 0);
+    return acc;
+  }, { cobrado: 0, entregado: 0, devuelto: 0, pendiente: 0 });
+
+  if ($('fin-devoluciones-resumen')) {
+    $('fin-devoluciones-resumen').innerHTML = `
+      <div class="kpi-grid" style="margin-bottom: 12px;">
+        <div class="kpi-card"><span class="kpi-label">Total cobrado (anuladas)</span><span class="kpi-value" style="font-size:1.25rem;">${money(totales.cobrado)}</span></div>
+        <div class="kpi-card"><span class="kpi-label">Entregado al dueño</span><span class="kpi-value" style="font-size:1.25rem;">${money(totales.entregado)}</span></div>
+        <div class="kpi-card kpi-green"><span class="kpi-label">Ya devuelto</span><span class="kpi-value" style="font-size:1.25rem;">${money(totales.devuelto)}</span></div>
+        <div class="kpi-card kpi-red"><span class="kpi-label">Pendiente por devolver</span><span class="kpi-value" style="font-size:1.25rem;">${money(totales.pendiente)}</span></div>
+      </div>
+    `;
+  }
+
+  if (!filas.length) {
+    tbody.innerHTML = '<tr><td colspan="11" class="empty-cell">No hay boletas anuladas con dinero cobrado.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filas.map((d) => {
+    const pendiente = Number(d.pendiente_devolver || 0);
+    const badge = d.estado_devolucion === 'DEVUELTO'
+      ? 'badge-green'
+      : (d.estado_devolucion === 'PARCIAL' ? 'badge-amber' : 'badge-red');
+    return `
+      <tr>
+        <td><strong>${esc(d.numero_boleta)}</strong></td>
+        <td>${esc(d.estudiante_nombre)}</td>
+        <td>${esc(d.apoderado_nombre || '-')}</td>
+        <td>${esc(sedeNombre(d.sede_id))}</td>
+        <td>${esc(formatearFechaLatam(d.fecha_anulacion))}</td>
+        <td class="text-right">${money(d.total_cobrado)}</td>
+        <td class="text-right">${money(d.total_entregado_al_dueno)}</td>
+        <td class="text-right">${money(d.total_devuelto)}</td>
+        <td class="text-right"><strong>${money(pendiente)}</strong></td>
+        <td><span class="badge ${badge}">${esc(d.estado_devolucion)}</span></td>
+        <td>
+          <div class="acciones-tabla">
+            <button class="btn btn-sm btn-outline" data-fin-pdf-devolucion="${d.boleta_id}">PDF</button>
+            ${pendiente > 0
+              ? `<button class="btn btn-sm btn-navy" data-fin-devolver="${d.boleta_id}">Registrar devolución</button>`
+              : ''}
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  tbody.querySelectorAll('[data-fin-pdf-devolucion]').forEach((btn) => {
+    btn.addEventListener('click', () => verPdfBoleta(btn.dataset.finPdfDevolucion));
+  });
+  tbody.querySelectorAll('[data-fin-devolver]').forEach((btn) => {
+    btn.addEventListener('click', () => abrirModalDevolucion(btn.dataset.finDevolver));
+  });
+}
+
+async function cargarDevoluciones() {
+  const tbody = $('fin-devoluciones-tbody');
+  if (!tbody) return;
+
+  try {
+    const { data, error } = await supabase
+      .from('vw_devoluciones_boletas')
+      .select('*')
+      .order('fecha_anulacion', { ascending: false });
+
+    if (error) throw error;
+
+    devolucionesCache = data || [];
+    renderDevoluciones();
+  } catch (error) {
+    devolucionesCache = [];
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-cell">No se pudieron cargar las devoluciones. Verifica que ejecutaste sql/actualizacion_v8_ajustes.sql: ${esc(errorMsg(error))}</td></tr>`;
+  }
+}
+
+function abrirModalDevolucion(boletaId) {
+  const devolucion = devolucionesCache.find((d) => d.boleta_id === boletaId);
+  if (!devolucion) {
+    toast('No se encontró la boleta anulada.');
+    return;
+  }
+
+  const pendiente = Number(devolucion.pendiente_devolver || 0);
+  if (pendiente <= 0) {
+    toast('Esta boleta ya no tiene dinero pendiente de devolución.');
+    return;
+  }
+
+  const modal = crearModal(`
+    <div class="modal-header">
+      <div>
+        <h3>Registrar devolución</h3>
+        <p class="muted">${esc(devolucion.numero_boleta)} · ${esc(devolucion.estudiante_nombre)}</p>
+      </div>
+      <button type="button" class="modal-close" data-pagos-close>&times;</button>
+    </div>
+    <div class="filters-grid" style="margin-bottom: 12px;">
+      <div class="kpi-card"><span class="kpi-label">Total cobrado</span><span class="kpi-value" style="font-size:1.2rem;">${money(devolucion.total_cobrado)}</span></div>
+      <div class="kpi-card"><span class="kpi-label">Ya devuelto</span><span class="kpi-value" style="font-size:1.2rem;color:var(--green);">${money(devolucion.total_devuelto)}</span></div>
+      <div class="kpi-card"><span class="kpi-label">Pendiente</span><span class="kpi-value" style="font-size:1.2rem;color:var(--red);">${money(pendiente)}</span></div>
+    </div>
+    <form id="form-modal-devolucion" class="form-stack">
+      <div class="form-group">
+        <label>Monto a devolver (S/) *</label>
+        <input type="number" id="md-monto" min="0.01" max="${pendiente.toFixed(2)}" step="0.01" value="${pendiente.toFixed(2)}" required />
+        <small class="muted">Puedes registrar una devolución total o parcial.</small>
+      </div>
+      <div class="form-group">
+        <label>Método de devolución *</label>
+        <select id="md-metodo" required>
+          <option value="Efectivo">Efectivo</option>
+          <option value="Yape">Yape</option>
+          <option value="Transferencia bancaria">Transferencia bancaria</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Observación</label>
+        <input type="text" id="md-observacion" placeholder="Ej. devolución parcial acordada con el apoderado" />
+      </div>
+      <div id="md-error" class="alert alert-error hidden"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" data-pagos-close>Cancelar</button>
+        <button type="submit" class="btn btn-primary">Registrar devolución</button>
+      </div>
+    </form>
+  `);
+
+  modal.querySelector('#form-modal-devolucion').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const errorBox = modal.querySelector('#md-error');
+    const boton = modal.querySelector('button[type="submit"]');
+    errorBox.classList.add('hidden');
+
+    const monto = Number(modal.querySelector('#md-monto').value || 0);
+    const metodo = modal.querySelector('#md-metodo').value;
+    const observacion = modal.querySelector('#md-observacion').value.trim();
+
+    try {
+      if (monto <= 0 || monto > pendiente) {
+        throw new Error(`El monto debe ser mayor a 0 y no superar ${money(pendiente)}.`);
+      }
+
+      boton.disabled = true;
+      boton.textContent = 'Guardando...';
+
+      const { error } = await supabase.rpc('registrar_devolucion_boleta', {
+        p_boleta_id: boletaId,
+        p_monto: monto,
+        p_metodo: metodo,
+        p_observacion: observacion || null
+      });
+      if (error) throw error;
+
+      modal.remove();
+      toast('Devolución registrada correctamente.');
+      await cargarDevoluciones();
+      await actualizarResumenFinanciero();
+    } catch (error) {
+      errorBox.textContent = errorMsg(error);
+      errorBox.classList.remove('hidden');
+      boton.disabled = false;
+      boton.textContent = 'Registrar devolución';
+    }
+  });
+}
+
 function renderSolicitudesAdmin() {
   const contenedor = $('fin-solicitudes');
   if (!contenedor) return;
@@ -1941,6 +2147,7 @@ async function cargarDatosFinancieros() {
 
     renderEntregasAdmin();
     renderSolicitudesAdmin();
+    await cargarDevoluciones();
     await cargarFinanzas();
     await cargarCierresFinancieros();
   } catch (error) {
@@ -1989,6 +2196,13 @@ async function cargarDatosCierre(desde, hasta) {
     return consulta;
   };
 
+  const filtroDevoluciones = (q) => {
+    let consulta = q;
+    if (desde) consulta = consulta.gte('fecha_anulacion', `${desde}T00:00:00-05:00`);
+    if (hasta) consulta = consulta.lte('fecha_anulacion', `${hasta}T23:59:59-05:00`);
+    return consulta;
+  };
+
   const resumenPromesa = supabase
     .rpc('resumen_financiero', { p_desde: desde, p_hasta: hasta })
     .then(({ data, error }) => {
@@ -2002,7 +2216,7 @@ async function cargarDatosCierre(desde, hasta) {
       return data;
     });
 
-  const [boletas, pagos, entregas, anulaciones, resumen] = await Promise.all([
+  const [boletas, pagos, entregas, anulaciones, devoluciones, resumen] = await Promise.all([
     consultarEnBloques(() =>
       filtroBoletas(
         supabase
@@ -2044,6 +2258,17 @@ async function cargarDatosCierre(desde, hasta) {
         .order('created_at', { ascending: true })
         .order('id', { ascending: true })
     ),
+    consultarEnBloques(
+      () =>
+        filtroDevoluciones(
+          supabase
+            .from('vw_devoluciones_boletas')
+            .select('*', { count: 'exact' })
+        )
+          .order('fecha_anulacion', { ascending: true })
+          .order('boleta_id', { ascending: true }),
+      5000
+    ),
     resumenPromesa
   ]);
 
@@ -2052,8 +2277,9 @@ async function cargarDatosCierre(desde, hasta) {
     pagos: pagos.filas.filter((p) => !p.boletas?.eliminada),
     entregas: entregas.filas,
     anulaciones: anulaciones.filas,
+    devoluciones: devoluciones.filas,
     resumen,
-    completo: boletas.completo && pagos.completo && entregas.completo && anulaciones.completo
+    completo: boletas.completo && pagos.completo && entregas.completo && anulaciones.completo && devoluciones.completo
   };
 }
 
@@ -2167,6 +2393,23 @@ function filasAnulacionesCierre(anulaciones) {
   }));
 }
 
+function filasDevolucionesCierre(devoluciones) {
+  return (devoluciones || []).map((d) => ({
+    Boleta: d.numero_boleta || '',
+    Estudiante: d.estudiante_nombre || '',
+    Apoderado: d.apoderado_nombre || '',
+    Sede: sedeNombre(d.sede_id),
+    Ciclo: d.ciclo_academico || '',
+    Fecha_Anulacion: d.fecha_anulacion || '',
+    Motivo_Anulacion: d.motivo_anulacion || '',
+    Total_Cobrado: Number(d.total_cobrado || 0),
+    Entregado_Al_Dueno: Number(d.total_entregado_al_dueno || 0),
+    Total_Devuelto: Number(d.total_devuelto || 0),
+    Pendiente_Devolver: Number(d.pendiente_devolver || 0),
+    Estado_Devolucion: d.estado_devolucion || ''
+  }));
+}
+
 function hojaConDatos(nombre, filas) {
   const datos = filas.length ? filas : [{ Sin_datos: 'No hay registros en el periodo' }];
   const ws = XLSX.utils.json_to_sheet(datos);
@@ -2207,6 +2450,7 @@ function construirWorkbookCierre(datos, etiqueta, desde, hasta, generadoPor = ''
     ['En solicitud', Number(resumen.total_en_solicitud || 0)],
     ['Pendiente de entregar', Number(resumen.total_pendiente_entrega || 0)],
     ['Deuda del apoderado', Number(resumen.total_deuda || 0)],
+    ['Por devolver (boletas anuladas)', Number(resumen.total_por_devolver || 0)],
     ['Cantidad de boletas en el reporte', datos.boletas.length],
     ['Cantidad de pagos en el reporte', datos.pagos.length],
     [],
@@ -2221,7 +2465,8 @@ function construirWorkbookCierre(datos, etiqueta, desde, hasta, generadoPor = ''
     hojaConDatos('Pagos', filasPagosCierre(datos.pagos)),
     hojaConDatos('Entregas', filasEntregasCierre(datos.entregas)),
     hojaConDatos('Detalle_Entregas', filasDetalleEntregasCierre(datos.entregas)),
-    hojaConDatos('Anulaciones', filasAnulacionesCierre(datos.anulaciones))
+    hojaConDatos('Anulaciones', filasAnulacionesCierre(datos.anulaciones)),
+    hojaConDatos('Devoluciones', filasDevolucionesCierre(datos.devoluciones))
   ];
 
   hojas.forEach(({ nombre, ws }) => XLSX.utils.book_append_sheet(wb, ws, nombre));
@@ -2362,6 +2607,7 @@ function renderFinanzasSkeleton() {
         <button type="button" class="pagos-subtab" data-fin-tab="cierres">Cierre financiero</button>
         <button type="button" class="pagos-subtab" data-fin-tab="entregas">Entregas de dinero</button>
         <button type="button" class="pagos-subtab" data-fin-tab="anulaciones">Anulaciones</button>
+        <button type="button" class="pagos-subtab" data-fin-tab="devoluciones">Devoluciones</button>
         <button type="button" class="pagos-subtab" data-fin-tab="tarifas">Tarifas por grado</button>
       </div>
     </div>
@@ -2433,6 +2679,30 @@ function renderFinanzasSkeleton() {
       </div>
     </div>
 
+    <div id="fin-panel-devoluciones" class="fin-panel hidden">
+      <div class="card" style="margin-top: 14px;">
+        <div class="card-header-flex">
+          <div>
+            <h2>Devoluciones de boletas anuladas</h2>
+            <p class="muted">Controla el dinero cobrado en boletas anuladas que debe devolverse al apoderado. No modifica la deuda ni el dinero pendiente de entregar.</p>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-fin-refresh-devoluciones">Actualizar</button>
+        </div>
+        <div class="filters-grid">
+          <div class="form-group"><label>Buscar</label><input type="search" id="fin-devoluciones-buscar" placeholder="Boleta, estudiante o apoderado" /></div>
+        </div>
+        <div id="fin-devoluciones-resumen"></div>
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr><th>Boleta</th><th>Estudiante</th><th>Apoderado</th><th>Campus</th><th>Anulación</th><th>Total cobrado</th><th>Entregado al dueño</th><th>Devuelto</th><th>Pendiente</th><th>Estado</th><th>Acciones</th></tr>
+            </thead>
+            <tbody id="fin-devoluciones-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
     <div id="fin-panel-tarifas" class="fin-panel hidden">
       <div class="card" style="margin-top: 14px;">
         <div class="card-header-flex">
@@ -2466,6 +2736,10 @@ function renderFinanzasSkeleton() {
           $('fin-cierre-etiqueta').value = etiquetaRango(desde, hasta);
         }
       }
+
+      if (btn.dataset.finTab === 'devoluciones') {
+        cargarDevoluciones();
+      }
     });
   });
 
@@ -2494,6 +2768,8 @@ function renderFinanzasSkeleton() {
   });
 
   $('btn-fin-refresh')?.addEventListener('click', cargarDatosFinancieros);
+  $('btn-fin-refresh-devoluciones')?.addEventListener('click', cargarDevoluciones);
+  $('fin-devoluciones-buscar')?.addEventListener('input', renderDevoluciones);
 
   $('btn-fin-exportar-cierre')?.addEventListener('click', async () => {
     const btn = $('btn-fin-exportar-cierre');

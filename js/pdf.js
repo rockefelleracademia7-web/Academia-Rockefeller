@@ -42,6 +42,23 @@ async function obtenerBannerDisponible() {
   return null;
 }
 
+let bannerBoletaCache;
+let bannerBoletaListo = false;
+
+async function obtenerBannerBoleta() {
+  if (bannerBoletaListo) return bannerBoletaCache;
+  const candidatos = ['img/banner-boleta.jpg', 'img/banner.jpg', 'img/banner.jpeg', 'img/banner.JPG'];
+  for (const ruta of candidatos) {
+    const res = await cargarImagenBase64(ruta);
+    if (res) {
+      bannerBoletaCache = res;
+      bannerBoletaListo = true;
+      return res;
+    }
+  }
+  return null;
+}
+
 function obtenerJsPdf() {
   if (!window.jspdf || typeof window.jspdf.jsPDF !== 'function') {
     throw new Error('La librería de PDF no está disponible. Revisa tu conexión a Internet e intenta nuevamente.');
@@ -375,16 +392,16 @@ export async function generarPdfBoleta({ boleta, pagos = [], borrador = false },
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 14;
+  const margin = 12;
   const contentWidth = pageWidth - margin * 2;
-  let y = 10;
+  let y = 8;
 
-  const banner = await obtenerBannerDisponible();
+  const banner = await obtenerBannerBoleta();
   if (banner) {
     const imgWidth = contentWidth;
-    const imgHeight = Math.min(38, imgWidth * banner.ratio);
+    const imgHeight = Math.min(70, imgWidth * banner.ratio);
     doc.addImage(banner.dataUrl, 'JPEG', margin, y, imgWidth, imgHeight);
-    y += imgHeight + 4;
+    y += imgHeight + 3;
   } else {
     doc.setFillColor(11, 31, 77);
     doc.rect(margin, y, contentWidth, 30, 'F');
@@ -399,40 +416,50 @@ export async function generarPdfBoleta({ boleta, pagos = [], borrador = false },
     doc.setFont('helvetica', 'normal');
     doc.text('JR. BOLOGNESI N° 352 - JAUJA   |   JR. BOLOGNESI N° 261 - JAUJA', pageWidth / 2, y + 18, { align: 'center' });
     doc.text('Telf. 934 050 172 / 924 839 168   |   RUC 20613272179', pageWidth / 2, y + 24, { align: 'center' });
-    y += 36;
+    y += 34;
   }
 
-  // Recuadro de RUC y número.
-  const boxW = 78;
+  // Recuadro de RUC y número, alineado a la derecha como en el formato oficial.
+  const boxW = 76;
   const boxX = pageWidth - margin - boxW;
   const boxY = y;
-  doc.setDrawColor(11, 31, 77);
-  doc.setLineWidth(0.8);
-  doc.rect(boxX, boxY, boxW, 24);
-  doc.setFillColor(11, 31, 77);
-  doc.rect(boxX, boxY, boxW, 8, 'F');
-  doc.setTextColor(255, 255, 255);
+  const rucH = 7.5;
+  const tituloH = 6.5;
+  const numeroH = 9.5;
+  const boxH = rucH + tituloH + numeroH;
+
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(200, 155, 60);
+  doc.setLineWidth(0.9);
+  doc.rect(boxX, boxY, boxW, boxH, 'FD');
+
+  doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.text(`R.U.C. 20613272179`, boxX + boxW / 2, boxY + 5.5, { align: 'center' });
-  doc.setTextColor(11, 31, 77);
-  doc.setFontSize(10);
-  doc.text('BOLETA DE VENTA', boxX + boxW / 2, boxY + 14, { align: 'center' });
   doc.setFontSize(11);
+  doc.text('R.U.C. 20613272179', boxX + boxW / 2, boxY + 5.3, { align: 'center' });
+
+  doc.setFillColor(11, 31, 77);
+  doc.rect(boxX, boxY + rucH, boxW, tituloH, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(8.8);
+  doc.text('BOLETA DE VENTA', boxX + boxW / 2, boxY + rucH + 4.5, { align: 'center' });
+
+  doc.setTextColor(11, 31, 77);
+  doc.setFontSize(11.5);
   const correlativoMostrar = /^\d+$/.test(String(boleta.numero_correlativo || ''))
     ? String(boleta.numero_correlativo).padStart(6, '0')
     : '000000';
-  doc.text(`001- N° ${correlativoMostrar}`, boxX + boxW / 2, boxY + 21, { align: 'center' });
+  doc.text(`001- N° ${correlativoMostrar}`, boxX + boxW / 2, boxY + rucH + tituloH + 6.8, { align: 'center' });
 
   // Datos del comprobante.
-  y += 28;
+  y = boxY + boxH + 5;
   doc.setTextColor(11, 31, 77);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.6);
-  doc.text('DATOS DEL ESTUDIANTE Y APODERADO', margin, y + 3);
-  y += 6;
-  const labelH = 11;
-  const gap = 2;
+  doc.text('DATOS DEL ESTUDIANTE Y APODERADO', margin, y);
+  y += 3;
+  const labelH = 9;
+  const gap = 1.5;
 
   const dibujarCampo = (label, value, x, yCampo, ancho) => {
     doc.setDrawColor(150, 160, 180);
@@ -440,12 +467,12 @@ export async function generarPdfBoleta({ boleta, pagos = [], borrador = false },
     doc.rect(x, yCampo, ancho, labelH);
     doc.setTextColor(100, 110, 130);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.8);
-    doc.text(label, x + 1.8, yCampo + 3.8);
+    doc.setFontSize(6.3);
+    doc.text(label, x + 1.8, yCampo + 3.2);
     doc.setTextColor(20, 30, 50);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.1);
-    doc.text(String(value || '-'), x + 1.8, yCampo + 8.4, { maxWidth: ancho - 3.6 });
+    doc.setFontSize(7.8);
+    doc.text(String(value || '-'), x + 1.8, yCampo + 7.3, { maxWidth: ancho - 3.6 });
   };
 
   dibujarCampo('Estudiante:', boleta.estudiante_nombre, margin, y, contentWidth);
@@ -476,7 +503,7 @@ export async function generarPdfBoleta({ boleta, pagos = [], borrador = false },
   dibujarCampo('Modalidad de pago:', boleta.modalidad_pago, margin, y, w7);
   dibujarCampo('Registrado por:', `${boleta.registrado_por_nombre || '-'}${boleta.registrado_por_rol ? ' (' + boleta.registrado_por_rol + ')' : ''}`, margin + w7 + gap, y, w8);
   dibujarCampo('Estado:', boleta.anulada ? 'ANULADA' : boleta.estado_pago, margin + w7 + w8 + gap * 2, y, w9);
-  y += labelH + 4;
+  y += labelH + 3;
 
   const montoBase = Number(boleta.monto_base || 0);
   const descuentoAdicional = Number(boleta.descuento_adicional_monto || 0);
@@ -490,11 +517,17 @@ export async function generarPdfBoleta({ boleta, pagos = [], borrador = false },
     head: [['CANT.', 'DESCRIPCIÓN', 'P. UNIT.', 'IMPORTE']],
     body: [
       [1, descripcion, formatearMonedaBoleta(montoBase), formatearMonedaBoleta(montoBase)],
-      ...Array.from({ length: 4 }, () => ['', '', '', ''])
+      ...Array.from({ length: 5 }, () => ['', '', '', ''])
     ],
     theme: 'grid',
-    headStyles: { fillColor: [11, 31, 77], textColor: 255, fontStyle: 'bold' },
-    styles: { fontSize: 8.5, cellPadding: 2.4 },
+    headStyles: {
+      fillColor: [17, 45, 105],
+      textColor: 255,
+      fontStyle: 'bold',
+      halign: 'center',
+      lineWidth: 0.3
+    },
+    styles: { fontSize: 7.8, cellPadding: 1.7, textColor: [20, 30, 50], lineColor: [150, 160, 180], lineWidth: 0.3 },
     columnStyles: {
       0: { cellWidth: 14, halign: 'center' },
       2: { cellWidth: 30, halign: 'right' },
@@ -503,20 +536,20 @@ export async function generarPdfBoleta({ boleta, pagos = [], borrador = false },
   });
 
   let totalsY = (doc.lastAutoTable?.finalY || y) + 5;
-  const totalsW = 82;
+  const totalsW = 84;
   const totalsX = pageWidth - margin - totalsW;
   const filaTotal = (label, value, bold = false, color = [20, 30, 50]) => {
-    doc.setDrawColor(170, 180, 195);
-    doc.setLineWidth(0.25);
-    doc.rect(totalsX, totalsY, totalsW, 7);
+    doc.setDrawColor(150, 160, 180);
+    doc.setLineWidth(0.3);
+    doc.rect(totalsX, totalsY, totalsW, 6.5);
     doc.setTextColor(70, 80, 100);
     doc.setFont('helvetica', bold ? 'bold' : 'normal');
-    doc.setFontSize(7.8);
-    doc.text(label, totalsX + 2, totalsY + 4.6);
+    doc.setFontSize(8);
+    doc.text(label, totalsX + 2, totalsY + 4.3);
     doc.setTextColor(...color);
     doc.setFont('helvetica', 'bold');
-    doc.text(String(value), totalsX + totalsW - 2, totalsY + 4.6, { align: 'right' });
-    totalsY += 7;
+    doc.text(String(value), totalsX + totalsW - 2, totalsY + 4.3, { align: 'right' });
+    totalsY += 6.5;
   };
 
   filaTotal('Monto base:', formatearMonedaBoleta(montoBase));
@@ -527,8 +560,8 @@ export async function generarPdfBoleta({ boleta, pagos = [], borrador = false },
   filaTotal('Deuda pendiente:', formatearMonedaBoleta(boleta.deuda_pendiente), true, Number(boleta.deuda_pendiente) > 0 ? [185, 28, 28] : [21, 128, 61]);
   filaTotal('ESTADO:', boleta.anulada ? 'ANULADA' : boleta.estado_pago, true, boleta.anulada ? [185, 28, 28] : [11, 31, 77]);
 
-  // El pie de datos debe ir debajo del recuadro de totales para no superponerse.
-  let footerY = Math.max((doc.lastAutoTable?.finalY || y) + 8, totalsY + 5);
+  // Datos de pago al lado izquierdo del recuadro de totales.
+  let footerY = (doc.lastAutoTable?.finalY || y) + 11;
   const metodo = boleta.metodo_pago_inicial || '-';
   const codigo = metodo === 'Yape'
     ? boleta.codigo_yape_inicial
@@ -550,6 +583,9 @@ export async function generarPdfBoleta({ boleta, pagos = [], borrador = false },
     doc.text(`Modalidad: ${boleta.modalidad_pago}`, margin, footerY);
     footerY += 4.5;
   }
+
+  // Los pagos se muestran debajo del bloque de totales y de los datos de pago.
+  footerY = Math.max(footerY, totalsY + 3);
 
   if (Array.isArray(pagos) && pagos.length > 0) {
     if (footerY > 225) {

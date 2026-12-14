@@ -590,7 +590,7 @@ async function cargarListaAlumnosTutor() {
     supabase
       .from('alumnos')
       .select('*')
-      .eq('grado_id', gradoId)
+      .or(`grado_id.eq.${gradoId},grado_id_2.eq.${gradoId}`)
       .eq('activo', true)
       .order('apellidos', { ascending: true })
       .order('nombres', { ascending: true }),
@@ -777,7 +777,7 @@ $('btn-save-attendance').addEventListener('click', async () => {
   btn.disabled = true;
   btn.textContent = 'Guardando...';
 
-  const turno = $('tutor-turno').value;
+  const turno = tutorGradoActual?.turno || $('tutor-turno').value;
   const gradoId = $('tutor-grado').value;
 
   if (!gradoId) {
@@ -818,7 +818,7 @@ $('btn-save-attendance').addEventListener('click', async () => {
     if (payload.length > 0) {
       const { error } = await supabase
         .from('asistencias')
-        .upsert(payload, { onConflict: 'alumno_id,fecha' });
+        .upsert(payload, { onConflict: 'alumno_id,fecha,turno' });
 
       if (error) throw new Error(error.message);
     }
@@ -890,14 +890,73 @@ async function cargarSalonesSelectorModal(sedeId, turno, selectElement, gradoPre
     : '<option value="">Sin grados disponibles</option>';
 }
 
-$('btn-open-add-student').addEventListener('click', () => {
+async function cargarSalonesDobleTurno(sedeId, selectManana, selectTarde, preseleccionManana = '', preseleccionTarde = '') {
+  await Promise.all([
+    cargarSalonesSelectorModal(sedeId, 'MAÑANA', selectManana, preseleccionManana),
+    cargarSalonesSelectorModal(sedeId, 'TARDE', selectTarde, preseleccionTarde)
+  ]);
+}
+
+function actualizarEtiquetaSalonPrincipal(prefijo, turno) {
+  const label = $(`${prefijo}-label`);
+  if (label) label.textContent = turno === 'AMBOS' ? 'Salón de MAÑANA *' : 'Grado / Ciclo *';
+}
+
+async function actualizarSalonesAgregar() {
+  const sede = $('st-sede-select').value;
+  const turno = $('st-turno-select').value;
+  const wrap = $('st-grado2-wrap');
+  const g1 = $('st-grado-select');
+  const g2 = $('st-grado2-select');
+
+  if (turno === 'AMBOS') {
+    await cargarSalonesDobleTurno(sede, g1, g2);
+    wrap?.classList.remove('hidden');
+  } else {
+    await cargarSalonesSelectorModal(sede, turno, g1);
+    wrap?.classList.add('hidden');
+    if (g2) g2.innerHTML = '';
+  }
+
+  actualizarEtiquetaSalonPrincipal('st-grado', turno);
+  validarCamposAlumnoNuevo();
+}
+
+async function actualizarSalonesEditar(preseleccion1 = '', preseleccion2 = '') {
+  const sede = $('edit-st-sede').value;
+  const turno = $('edit-st-turno').value;
+  const wrap = $('edit-st-grado2-wrap');
+  const g1 = $('edit-st-grado');
+  const g2 = $('edit-st-grado2');
+
+  if (turno === 'AMBOS') {
+    await cargarSalonesDobleTurno(sede, g1, g2, preseleccion1, preseleccion2);
+    wrap?.classList.remove('hidden');
+  } else {
+    await cargarSalonesSelectorModal(sede, turno, g1, preseleccion1);
+    wrap?.classList.add('hidden');
+    if (g2) g2.innerHTML = '';
+  }
+
+  actualizarEtiquetaSalonPrincipal('edit-st-grado', turno);
+}
+
+$('btn-open-add-student').addEventListener('click', async () => {
   addStudentContextMode = 'tutor';
   $('form-add-student').reset();
   $('st-form-error').classList.add('hidden');
-  $('st-ubicacion-extra').classList.add('hidden');
+  $('st-ubicacion-extra').classList.remove('hidden');
   $('btn-submit-student').disabled = true;
+
+  $('st-sede-select').value = currentProfile.sede_id;
+  $('st-sede-select').disabled = true;
+  $('st-turno-select').value = $('tutor-turno').value;
+
   $('modal-student-context').textContent =
     `${SEDES_NOMBRES[currentProfile.sede_id]} • ${$('tutor-turno').value} • ${tutorGradoActual?.nombre || ''}`;
+
+  await actualizarSalonesAgregar();
+  if ($('st-grado-select')) $('st-grado-select').value = $('tutor-grado').value;
   $('modal-add-student').classList.remove('hidden');
 });
 
@@ -911,17 +970,15 @@ $('btn-gestion-new-student')?.addEventListener('click', async () => {
   const sedeDefault = currentProfile.rol === 'admin' ? $('gest-sede').value : currentProfile.sede_id;
   $('st-sede-select').value = sedeDefault;
   $('st-sede-select').disabled = currentProfile.rol !== 'admin';
+  $('st-turno-select').value = 'MAÑANA';
   $('modal-student-context').textContent = 'Registro individual de estudiante';
 
-  await cargarSalonesSelectorModal(sedeDefault, $('st-turno-select').value, $('st-grado-select'));
+  await actualizarSalonesAgregar();
   $('modal-add-student').classList.remove('hidden');
 });
 
 ['st-sede-select', 'st-turno-select'].forEach(id => {
-  $(id)?.addEventListener('change', async () => {
-    await cargarSalonesSelectorModal($('st-sede-select').value, $('st-turno-select').value, $('st-grado-select'));
-    validarCamposAlumnoNuevo();
-  });
+  $(id)?.addEventListener('change', actualizarSalonesAgregar);
 });
 
 function validarCamposAlumnoNuevo() {
@@ -930,9 +987,9 @@ function validarCamposAlumnoNuevo() {
   const nombres = $('st-nombres').value.trim();
   const apoderado = $('st-apoderado').value.trim();
   const celular = $('st-celular').value.trim();
-  const gradoOk = addStudentContextMode === 'tutor'
-    ? Boolean($('tutor-grado').value)
-    : Boolean($('st-grado-select').value);
+  const turno = $('st-turno-select').value;
+  const gradoOk = Boolean($('st-grado-select').value);
+  const grado2Ok = turno !== 'AMBOS' || Boolean($('st-grado2-select').value);
 
   const valido =
     /^[0-9]{8}$/.test(dni) &&
@@ -940,13 +997,14 @@ function validarCamposAlumnoNuevo() {
     nombres.length >= 2 &&
     apoderado.length >= 3 &&
     /^9[0-9]{8}$/.test(celular) &&
-    gradoOk;
+    gradoOk &&
+    grado2Ok;
 
   $('btn-submit-student').disabled = !valido;
   return valido;
 }
 
-['st-dni', 'st-apellidos', 'st-nombres', 'st-apoderado', 'st-celular', 'st-grado-select'].forEach(id => {
+['st-dni', 'st-apellidos', 'st-nombres', 'st-apoderado', 'st-celular', 'st-grado-select', 'st-grado2-select'].forEach(id => {
   $(id)?.addEventListener('input', validarCamposAlumnoNuevo);
   $(id)?.addEventListener('change', validarCamposAlumnoNuevo);
 });
@@ -959,15 +1017,17 @@ $('form-add-student').addEventListener('submit', async (e) => {
   const btn = $('btn-submit-student');
   btn.disabled = true;
 
-  const sedeId = addStudentContextMode === 'tutor' ? currentProfile.sede_id : $('st-sede-select').value;
-  const turno = addStudentContextMode === 'tutor' ? $('tutor-turno').value : $('st-turno-select').value;
-  const gradoId = addStudentContextMode === 'tutor' ? $('tutor-grado').value : $('st-grado-select').value;
+  const sedeId = $('st-sede-select').value;
+  const turno = $('st-turno-select').value;
+  const gradoId = $('st-grado-select').value;
+  const gradoId2 = turno === 'AMBOS' ? $('st-grado2-select').value : null;
 
   try {
     const { error } = await supabase.from('alumnos').insert({
       sede_id: sedeId,
       turno,
       grado_id: gradoId,
+      grado_id_2: gradoId2,
       dni: $('st-dni').value.trim(),
       apellidos: $('st-apellidos').value.trim(),
       nombres: $('st-nombres').value.trim(),
@@ -1010,13 +1070,16 @@ async function abrirModalEditarAlumno(al) {
   $('edit-st-apoderado').value = al.nombre_apoderado || '';
   $('edit-st-celular').value = al.celular_apoderado || '';
 
-  await cargarSalonesSelectorModal(al.sede_id, al.turno, $('edit-st-grado'), al.grado_id);
+  await actualizarSalonesEditar(
+    al.grado_id,
+    al.turno === 'AMBOS' ? (al.grado_id_2 || '') : ''
+  );
   $('modal-edit-student').classList.remove('hidden');
 }
 
 ['edit-st-sede', 'edit-st-turno'].forEach(id => {
   $(id)?.addEventListener('change', async () => {
-    await cargarSalonesSelectorModal($('edit-st-sede').value, $('edit-st-turno').value, $('edit-st-grado'));
+    await actualizarSalonesEditar();
   });
 });
 
@@ -1029,7 +1092,9 @@ $('form-edit-student')?.addEventListener('submit', async (e) => {
   const nombres = $('edit-st-nombres').value.trim();
   const apoderado = $('edit-st-apoderado').value.trim();
   const celular = $('edit-st-celular').value.trim();
+  const turno = $('edit-st-turno').value;
   const gradoId = $('edit-st-grado').value;
+  const gradoId2 = turno === 'AMBOS' ? $('edit-st-grado2').value : null;
 
   if (!/^[0-9]{8}$/.test(dni)) {
     $('edit-st-error').textContent = 'El DNI debe tener exactamente 8 dígitos numéricos.';
@@ -1046,6 +1111,11 @@ $('form-edit-student')?.addEventListener('submit', async (e) => {
     $('edit-st-error').classList.remove('hidden');
     return;
   }
+  if (turno === 'AMBOS' && !gradoId2) {
+    $('edit-st-error').textContent = 'Para AMBOS turnos debes seleccionar el salón de la tarde.';
+    $('edit-st-error').classList.remove('hidden');
+    return;
+  }
 
   const btn = $('btn-save-edit-student');
   btn.disabled = true;
@@ -1055,8 +1125,9 @@ $('form-edit-student')?.addEventListener('submit', async (e) => {
       .from('alumnos')
       .update({
         sede_id: $('edit-st-sede').value,
-        turno: $('edit-st-turno').value,
+        turno,
         grado_id: gradoId,
+        grado_id_2: gradoId2,
         dni,
         apellidos,
         nombres,
@@ -1138,24 +1209,43 @@ async function cargarListaGestionAlumnos() {
   const turno = $('gest-turno').value;
   const gradoId = $('gest-grado').value;
 
-  let q = supabase
-    .from('alumnos')
-    .select('*, grados(nombre)')
-    .eq('sede_id', sede)
-    .eq('activo', true)
-    .order('apellidos')
-    .order('nombres');
+  const [resAlumnos, resGrados] = await Promise.all([
+    supabase
+      .from('alumnos')
+      .select('*')
+      .eq('sede_id', sede)
+      .eq('activo', true)
+      .order('apellidos')
+      .order('nombres'),
+    supabase
+      .from('grados')
+      .select('id,nombre,turno')
+      .eq('sede_id', sede)
+  ]);
 
-  if (turno !== 'TODOS') q = q.eq('turno', turno);
-  if (gradoId !== 'TODOS') q = q.eq('grado_id', gradoId);
-
-  const { data, error } = await q;
-  if (error) {
-    showToast('No se pudo cargar la lista de alumnos: ' + error.message);
+  if (resAlumnos.error || resGrados.error) {
+    showToast('No se pudo cargar la lista de alumnos: ' + (resAlumnos.error || resGrados.error).message);
     return;
   }
-  gestionAlumnosCache = data || [];
+
+  window._gradosMapGestion = new Map((resGrados.data || []).map(g => [g.id, g]));
+
+  // Un alumno AMBOS pertenece a los dos turnos y a los dos salones.
+  gestionAlumnosCache = (resAlumnos.data || []).filter(al => {
+    if (turno !== 'TODOS' && al.turno !== turno && al.turno !== 'AMBOS') return false;
+    if (gradoId !== 'TODOS' && al.grado_id !== gradoId && al.grado_id_2 !== gradoId) return false;
+    return true;
+  });
+
   renderTablaGestionAlumnos();
+}
+
+function salonesAlumnoGestion(al) {
+  const mapa = window._gradosMapGestion || new Map();
+  const principal = mapa.get(al.grado_id)?.nombre || '';
+  const segundo = al.grado_id_2 ? (mapa.get(al.grado_id_2)?.nombre || '') : '';
+  if (!segundo || segundo === principal) return principal;
+  return `${principal} / ${segundo}`;
 }
 
 function renderTablaGestionAlumnos() {
@@ -1177,7 +1267,7 @@ function renderTablaGestionAlumnos() {
     <tr>
       <td><strong>${escapeHtml(al.dni || '-')}</strong></td>
       <td><strong>${escapeHtml(al.apellidos)}</strong>, ${escapeHtml(al.nombres)}</td>
-      <td>${escapeHtml(al.grados?.nombre || '')} <small class="muted">(${al.turno})</small></td>
+      <td>${escapeHtml(salonesAlumnoGestion(al))} <small class="muted">(${al.turno})</small></td>
       <td>
         <div>${escapeHtml(al.nombre_apoderado || '-')}</div>
         <small class="muted">${escapeHtml(al.celular_apoderado)}</small>
@@ -1777,7 +1867,7 @@ async function abrirDetalleAlumnosSalon(gradoId) {
     supabase
       .from('alumnos')
       .select('*')
-      .eq('grado_id', gradoId)
+      .or(`grado_id.eq.${gradoId},grado_id_2.eq.${gradoId}`)
       .eq('activo', true)
       .order('apellidos')
       .order('nombres'),
@@ -1910,7 +2000,7 @@ $('btn-admin-pdf-detallado').addEventListener('click', async () => {
 
   let qAlumnos = supabase
     .from('alumnos')
-    .select('id, grado_id, dni, apellidos, nombres, celular_apoderado')
+    .select('id, grado_id, grado_id_2, turno, dni, apellidos, nombres, celular_apoderado')
     .eq('activo', true)
     .order('apellidos')
     .order('nombres');
@@ -1925,7 +2015,7 @@ $('btn-admin-pdf-detallado').addEventListener('click', async () => {
     qAsist = qAsist.eq('sede_id', sede);
   }
   if (turno !== 'TODOS') {
-    qAlumnos = qAlumnos.eq('turno', turno);
+    qAlumnos = qAlumnos.or(`turno.eq.${turno},turno.eq.AMBOS`);
     qAsist = qAsist.eq('turno', turno);
   }
 
@@ -1938,15 +2028,16 @@ $('btn-admin-pdf-detallado').addEventListener('click', async () => {
 
   const alumnos = resAlumnos.data || [];
   const asistencias = resAsistencias.data || [];
+  // Un alumno de AMBOS turnos puede tener una asistencia por salón y turno.
   const mapAsist = {};
-  (asistencias || []).forEach(a => { mapAsist[a.alumno_id] = a; });
+  (asistencias || []).forEach(a => { mapAsist[`${a.alumno_id}|${a.grado_id}`] = a; });
 
   const bloquesSalones = adminResumenActual
     .map(salon => {
       const alsSalon = (alumnos || [])
-        .filter(a => a.grado_id === salon.grado_id)
+        .filter(a => a.grado_id === salon.grado_id || a.grado_id_2 === salon.grado_id)
         .map(a => {
-          const reg = mapAsist[a.id];
+          const reg = mapAsist[`${a.id}|${salon.grado_id}`];
           return {
             dni: a.dni,
             apellidos: a.apellidos,
@@ -1985,7 +2076,7 @@ $('btn-admin-export-excel').addEventListener('click', async () => {
 
   let qAl = supabase
     .from('alumnos')
-    .select('sede_id, turno, dni, nombres, apellidos, nombre_apoderado, celular_apoderado, activo, grados(nombre)');
+    .select('sede_id, turno, grado_id, grado_id_2, dni, nombres, apellidos, nombre_apoderado, celular_apoderado, activo, grados(nombre), grado2:grados!grado_id_2(nombre)');
   let qAs = supabase
     .from('asistencias')
     .select('fecha, sede_id, turno, estado, motivo_justificacion, alumnos(dni, apellidos, nombres), grados(nombre), justificador:perfiles!justificado_por(nombres, apellidos)');
@@ -2437,7 +2528,7 @@ $('btn-ciclo-respaldo')?.addEventListener('click', async () => {
     const wsAl = XLSX.utils.json_to_sheet((alumnos || []).map(a => ({
       Sede: SEDES_NOMBRES[a.sede_id] || a.sede_id,
       Turno: a.turno,
-      Salon: a.grados?.nombre || '',
+      Salon: [a.grados?.nombre, a.grado2?.nombre].filter(Boolean).join(' / '),
       DNI: a.dni || '',
       Apellidos: a.apellidos,
       Nombres: a.nombres,

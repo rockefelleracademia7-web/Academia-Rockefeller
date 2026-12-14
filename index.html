@@ -704,11 +704,16 @@
             <select id="st-turno-select">
               <option value="MAÑANA">MAÑANA</option>
               <option value="TARDE">TARDE</option>
+              <option value="AMBOS">AMBOS TURNOS</option>
             </select>
           </div>
           <div class="form-group">
-            <label for="st-grado-select">Grado / Ciclo *</label>
+            <label for="st-grado-select" id="st-grado-label">Grado / Ciclo *</label>
             <select id="st-grado-select"></select>
+          </div>
+          <div class="form-group hidden" id="st-grado2-wrap">
+            <label for="st-grado2-select" id="st-grado2-label">Salón de TARDE *</label>
+            <select id="st-grado2-select"></select>
           </div>
         </div>
 
@@ -773,11 +778,16 @@
             <select id="edit-st-turno">
               <option value="MAÑANA">MAÑANA</option>
               <option value="TARDE">TARDE</option>
+              <option value="AMBOS">AMBOS TURNOS</option>
             </select>
           </div>
           <div class="form-group">
-            <label for="edit-st-grado">Grado / Ciclo *</label>
+            <label for="edit-st-grado" id="edit-st-grado-label">Grado / Ciclo *</label>
             <select id="edit-st-grado" required></select>
+          </div>
+          <div class="form-group hidden" id="edit-st-grado2-wrap">
+            <label for="edit-st-grado2" id="edit-st-grado2-label">Salón de TARDE *</label>
+            <select id="edit-st-grado2"></select>
           </div>
         </div>
 

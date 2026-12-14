@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rockefeller-asistencia-v10';
+const CACHE_NAME = 'rockefeller-asistencia-v11';
 const LOCAL_ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const LOCAL_ASSETS = [
   './js/app.js',
   './manifest.json',
   './img/banner.jpg',
+  './img/banner-boleta.jpg',
   './img/icon-192.png',
   './img/icon-512.jpg'
 ];
